@@ -56,6 +56,17 @@ Offer a small set of symptom shortcuts such as “Screen went black,” “PC wo
 
 A local channel check found PrintService/Admin enabled and empty, PrintService/Operational disabled, and Defender and Code Integrity Operational enabled. Test a real failed print job before promising an explanation on a default Windows installation.
 
+## Local event-source validation
+
+A read-only check on Windows 11 build 26300 found the following schemas and sample availability. The check recorded field names and whether a sample existed. It saved no event payloads.
+
+| Candidate | What the local check established | Next validation |
+| --- | --- | --- |
+| Application Error 1000, Application Hang 1002, Windows Error Reporting 1001 | Version 0 records exist in Application. App crash and hang schemas expose the app name and report identifiers. WER includes an event name and report ID. | Reproduce a crash and a hang, check report-ID matching, and keep an unrelated WER event in the fixtures. |
+| WLAN AutoConfig 8001–8003 and NCSI 4042 | WLAN records declare interface GUID and connection ID. NCSI 4042 is in Operational and declares interface GUID and old and new capability. Local samples exist for WLAN 8003 and NCSI 4042. | Capture Wi-Fi disconnect and upstream internet loss separately. Validate capability values, including address-family differences, before assigning a friendly label. |
+| Resource-Exhaustion-Detector 2004 | A version 0 System record exists. The schema provides total commit charge, commit limit and per-process names and commit charges. | Prototype the low-memory explanation with a synthetic fixture. Label the process measurements “at the time Windows recorded this event.” |
+| Power-Troubleshooter 1 and Display 4101 | The installed Power-Troubleshooter manifest includes sleep and wake times and a wake-source field. The System query yielded no sample for either candidate. | Validate actual sleep and resume on representative hardware. Confirm graphics recovery records before shipping a mapping. |
+
 ## WinUI 3 and event architecture
 
 - Use C# and a native WinUI 3 desktop shell. Propose Windows 11 25H2 x64 as the minimum for the first preview, with validation on patched 25H2 and 26H2. Start with unpackaged development, following the local ProcSight checkout at `5c549d8`. Use a native virtualized `ListView`, bounded background work, updates through `DispatcherQueue`, and stable identity for selection and scroll anchoring. Verify behavior in the native control. Use simple XAML templates with typed bindings, keyboard navigation, screen reader labels and Windows theme resources. Keep the timeline list in charge of its own scrolling. On narrow windows, open details in place. [Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) · [ProcSight](https://github.com/kiforsbe/procsight) · [Microsoft ListView performance guidance](https://learn.microsoft.com/en-us/windows/apps/develop/performance/optimize-gridview-and-listview)
