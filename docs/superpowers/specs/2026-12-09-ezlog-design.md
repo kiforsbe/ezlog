@@ -24,6 +24,14 @@ Reliability Monitor demonstrates the value of a timeline. FullEventLogView demon
 - Attach secondary records to the same incident only when identifiers and timing support it. For example, fold a Windows Error Reporting record into the matching crash and keep repeated crashes countable. Show events that merely occurred close together under “Nearby events.”
 - Give the user a share preview for a selected incident or short time range. Copy a plain-text summary with source IDs and timestamps. Omit machine and user names, private paths, SSIDs, addresses and device serials by default by exporting only allowlisted fields. Raw XML and localized messages stay in the local details.
 
+## Timeline and Statistics
+
+Use native WinUI 3 top navigation with two destinations, **Timeline** and **Statistics**. Statistics groups events by topic and previews the main contributors. A disclosure control expands the group in place. Selecting a group or child opens its synthesis beside the list. A single **Open in Timeline** button carries the active date range and category or entity filter into Timeline. Timeline details show the selected event, original evidence and its recurrence for that same entity and event type. [Microsoft NavigationView guidance](https://learn.microsoft.com/windows/apps/design/controls/navigationview)
+
+Selecting Photo Editor under **App crashes** could show seven crashes on four days, the latest crash time, a daily distribution and the Windows events repeatedly recorded around those crashes. Chart bars open the events in that interval. Nearby-event rows open the matching incidents and their surrounding records, with signed time offsets. Count per incident with a match, so multiple warnings around one crash still contribute one match to that crash. Label timing as proximity and show the observation window and coverage beside the result.
+
+The [implementation plan](../plans/2026-12-09-first-local-preview.md) specifies what to synthesize, the inputs each result requires and how to verify the drill-down.
+
 ## Event coverage
 
 These are candidate mappings. Validate the channel, provider, ID, version and payload on supported Windows clients before shipping a rule.
