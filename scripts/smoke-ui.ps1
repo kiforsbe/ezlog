@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [string] $DotNet = 'dotnet.exe',
+    [ValidateSet('Debug', 'Release')]
+    [string] $Configuration = 'Release',
     [switch] $Live
 )
 
@@ -9,9 +11,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 $repo = Split-Path -Parent $PSScriptRoot
-$app = Join-Path $repo 'src/Ezlog.App/bin/Release/net10.0-windows10.0.26100.0/win-x64/Ezlog.App.exe'
+$app = Join-Path $repo "src/Ezlog.App/bin/$Configuration/net10.0-windows10.0.26100.0/win-x64/Ezlog.App.exe"
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) {
-    throw 'Build the Release configuration before running the native UI smoke test.'
+    throw "Build the $Configuration configuration before running the native UI smoke test."
 }
 
 function Wait-For($description, [scriptblock] $find) {
@@ -63,6 +65,7 @@ function Select-Control($element) {
 
 $hostPath = (Get-Command $DotNet -CommandType Application).Source
 $env:DOTNET_ROOT = Split-Path -Parent $hostPath
+$env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
 $launch = @{
     FilePath = $app
     WorkingDirectory = Split-Path -Parent $app

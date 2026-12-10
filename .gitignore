@@ -6,3 +6,4 @@ artifacts/
 *.user
 *.binlog
 *.evtx
+.vscode/ezlog-debug.env

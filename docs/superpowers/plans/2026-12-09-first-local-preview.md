@@ -10,6 +10,14 @@
 
 **Spec** — [ezlog project proposal](../specs/2026-12-09-ezlog-design.md).
 
+## Local preview status
+
+- The solution follows ProcSight's separation of the WinUI app, Windows adapters and testable core. `scripts/verify.ps1` runs the locked Release build and the two executable test harnesses.
+- The native demo smoke covers expandable app counts, the Photo Editor synthesis, nearby graphics recovery, the exact seven matching Timeline incidents and their original evidence. The live-history smoke opens the app against the local Windows logs. Source checks cover subscription and cancellation for Windows Event Log and USB.
+- VS Code has Debug, demo and Release profiles, with separate build and run tasks. Both run tasks were exercised through window open and close. The F5 debugger session remains unverified.
+- Remaining checks include controlled crash and physical USB tests, Narrator and narrow-window use, and compatibility on the planned second Windows build. The preview has no installer. Verify installation and removal on a clean VM before distributing one.
+- Record each verified milestone as a local commit. Creating a remote repository requires an explicit request.
+
 ## Global constraints
 
 - Keep all work in the local repository. Windows 11 25H2 x64 is the proposed minimum, with testing on patched 25H2 and 26H2.

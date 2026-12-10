@@ -17,6 +17,12 @@ dotnet run --project src/Ezlog.App -c Release --no-build
 
 Add `-- --demo` to the launch command to explore the interface with fictional events. The demo reads no local Windows logs. Use `./scripts/verify.ps1 -CheckPackages` when reviewing packages.
 
+### VS Code
+
+Open the repository folder with the Microsoft C# extension installed. In **Run and Debug**, select **ezlog (Debug)** for local events, **ezlog demo (Debug)** for sample data, or **ezlog (Release)** for the optimized build. Press F5 to build and start the selected profile. Use **Tasks: Run Task** and select **ezlog: run** or **ezlog: run demo** to launch without the debugger.
+
+The tasks use the SDK selected by `global.json`. Set `EZLOG_DOTNET` to the full path of a compatible `dotnet.exe` before opening VS Code if your SDK is installed separately.
+
 For the native desktop smoke test, run `powershell.exe -NoProfile -File scripts/smoke-ui.ps1` after building in an interactive Windows session. Add `-Live` to smoke-test the normal read-only history view.
 
 See the [architecture](ARCHITECTURE.md), [project design](docs/superpowers/specs/2026-12-09-ezlog-design.md) and [dependency review](docs/dependencies.md) for project boundaries and source references.

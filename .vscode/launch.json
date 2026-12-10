@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ezlog (Debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "ezlog: build Debug",
+      "program": "${workspaceFolder}/src/Ezlog.App/bin/Debug/net10.0-windows10.0.26100.0/win-x64/Ezlog.App.exe",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.vscode/ezlog-debug.env",
+      "console": "internalConsole",
+      "justMyCode": true
+    },
+    {
+      "name": "ezlog demo (Debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "ezlog: build Debug",
+      "program": "${workspaceFolder}/src/Ezlog.App/bin/Debug/net10.0-windows10.0.26100.0/win-x64/Ezlog.App.exe",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.vscode/ezlog-debug.env",
+      "args": ["--demo"],
+      "console": "internalConsole",
+      "justMyCode": true
+    },
+    {
+      "name": "ezlog (Release)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "ezlog: build Release",
+      "program": "${workspaceFolder}/src/Ezlog.App/bin/Release/net10.0-windows10.0.26100.0/win-x64/Ezlog.App.exe",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.vscode/ezlog-debug.env",
+      "console": "internalConsole",
+      "justMyCode": false,
+      "suppressJITOptimizations": false
+    }
+  ]
+}
