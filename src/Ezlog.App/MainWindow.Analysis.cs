@@ -32,6 +32,22 @@ public sealed partial class MainWindow
         panel.Children.Add(Heading("Symptoms Windows recorded"));
         AddSymptoms(panel, selected, "Observed", 4);
         AddSymptoms(panel, context, "Earlier clues", 4);
+        var captures = selected.Select(IncidentAnalysis.GraphicsEvidenceFor).OfType<GraphicsReportEvidence>()
+            .DistinctBy(item => item.CaptureHint).OrderByDescending(item => item.CaptureHint).ToArray();
+        if (captures.Length == 1)
+            panel.Children.Add(Text($"Approximate diagnostics capture · {captures[0].CaptureHint.LocalDateTime:g}", secondary: true));
+        if (captures.Length > 1)
+            panel.Children.Add(Text($"Found references to {captures.Length:N0} original graphics capture times.", secondary: true));
+        foreach (var limitation in captures.Select(item => item.Limitation).OfType<string>().Distinct().Take(2))
+            panel.Children.Add(Text(limitation, secondary: true));
+        var recordedGraphicsSignals = findings.SelectMany(item => item.EvidenceRecords ?? [])
+            .DistinctBy(record => record.Key).GroupBy(IncidentAnalysis.DescribeGraphicsEvidence)
+            .OrderByDescending(group => group.Count());
+        foreach (var group in recordedGraphicsSignals.Take(4))
+        {
+            var count = group.Count() > 1 ? $" ×{group.Count():N0}" : "";
+            panel.Children.Add(Text($"{group.Key}{count}", secondary: true));
+        }
 
         panel.Children.Add(Heading("Possible causes"));
         if (findings.Count == 0)
@@ -47,6 +63,7 @@ public sealed partial class MainWindow
             {
                 var basis = finding.Basis switch
                 {
+                    CauseBasis.Corroborated => "Corroborated by another Windows record",
                     CauseBasis.Recorded => "Recorded by Windows",
                     CauseBasis.Recurring => "Repeated pattern",
                     _ => "Timing clue"
@@ -55,6 +72,8 @@ public sealed partial class MainWindow
                 var card = new StackPanel { Spacing = 6 };
                 card.Children.Add(Text(basis + support, secondary: true));
                 card.Children.Add(Text(finding.Explanation));
+                if (finding.EvidenceRecords is { Count: > 0 } historical)
+                    card.Children.Add(GraphicsEvidenceDetails(historical));
                 var supporting = finding.IncidentKeys.Where(evidence.ContainsKey).Select(key => evidence[key])
                     .OrderBy(item => item.Timestamp).ToArray();
                 if (supporting.Length > 1)
@@ -111,6 +130,34 @@ public sealed partial class MainWindow
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             });
         }
+    }
+
+    private Expander GraphicsEvidenceDetails(IReadOnlyList<EventRecord> records)
+    {
+        var details = new Expander
+        {
+            Header = $"Supporting Windows records ({records.Count:N0})",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        details.Expanding += (_, _) =>
+        {
+            if (details.Content is not null)
+                return;
+            var groups = new StackPanel { Spacing = 6 };
+            foreach (var group in records.GroupBy(record => (record.Provider, record.Id)))
+            {
+                var source = new StackPanel { Spacing = 4 };
+                source.Children.Add(Text($"{group.Key.Provider} · event {group.Key.Id} · {group.Count():N0} records"));
+                foreach (var record in group.Take(2))
+                    source.Children.Add(RecordDetail(record));
+                if (group.Count() > 2)
+                    source.Children.Add(Text("Showing the first two records from this source.", secondary: true));
+                groups.Children.Add(source);
+            }
+            details.Content = groups;
+        };
+        return details;
     }
 
     private static void AddSymptoms(StackPanel panel, IReadOnlyList<Incident> events, string label, int limit)

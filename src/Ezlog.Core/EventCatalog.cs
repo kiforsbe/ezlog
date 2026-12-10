@@ -5,9 +5,6 @@ namespace Ezlog.Core;
 
 internal static partial class EventCatalog
 {
-    private const string WlanLog = "Microsoft-Windows-WLAN-AutoConfig/Operational";
-    private const string NcsiLog = "Microsoft-Windows-NCSI/Operational";
-    private const string NetworkProfileLog = "Microsoft-Windows-NetworkProfile/Operational";
     private const string UpdateLog = "Microsoft-Windows-WindowsUpdateClient/Operational";
     private static readonly string[] StorageResetProviders =
         ["storahci", "storport", "stornvme", "iaStorA", "iaStorAC", "iaStorAVC", "iaStorVD", "Microsoft-Windows-StorPort"];
@@ -38,46 +35,19 @@ internal static partial class EventCatalog
             return Update(record);
         }
 
+        if (NetworkEvent(record) is { } network)
+        {
+            return network;
+        }
+
+        if (DeviceEvent(record) is { } device)
+        {
+            return device;
+        }
+
         if (Equal(record.Channel, "System"))
         {
             return SystemEvent(record) ?? Unknown(record);
-        }
-
-        if (Equal(record.Channel, WlanLog) && Equal(record.Provider, "Microsoft-Windows-WLAN-AutoConfig") &&
-            record.Version == 0 && record.Id is 8001 or 8002 or 8003)
-        {
-            var (topic, description) = record.Id switch
-            {
-                8001 => ("Wi-Fi connected", "The Wi-Fi adapter joined a wireless network."),
-                8002 => ("Wi-Fi connection failed", "The Wi-Fi adapter tried to join a wireless network and could not connect."),
-                _ => ("Wi-Fi disconnected", "The Wi-Fi adapter left its wireless network.")
-            };
-            return Make(record, Categories.Network, topic, topic,
-                Describe(description, ("Network", Field(record, "SSID", "ProfileName")),
-                    ("Reported reason", Field(record, "Reason", "FailureReason")),
-                    ("Reason code", Field(record, "ReasonCode"))),
-                Identity("wlan", Field(record, "InterfaceGuid")), Field(record, "InterfaceDescription"));
-        }
-
-        if (Equal(record.Channel, NetworkProfileLog) && Equal(record.Provider, "Microsoft-Windows-NetworkProfile") &&
-            record.Version == 0 && record.Id is 10000 or 10001)
-        {
-            var kind = record.Id == 10000 ? "Network connected" : "Network disconnected";
-            return Make(record, Categories.Network, kind, kind,
-                record.Id == 10000 ? "Windows connected to this local network." : "Windows lost its connection to this local network.",
-                Identity("network-profile", Field(record, "Guid")), Field(record, "Name"));
-        }
-
-        if (Equal(record.Channel, NcsiLog) && Equal(record.Provider, "Microsoft-Windows-NCSI") &&
-            record.Version == 0 && record.Id == 4042)
-        {
-            var identifier = Field(record, "InterfaceGuid");
-            var family = Field(record, "Family");
-            return Make(record, Categories.Network, "Internet reachability changed", "Windows reported an internet reachability change",
-                Describe("This is Windows’ assessment for the interface, which can vary with VPNs, proxies or sign-in portals.",
-                    ("Previous capability", Field(record, "PreviousCapability")), ("New capability", Field(record, "Capability")),
-                    ("Address family", family)),
-                Identity("ncsi", identifier), identifier is null ? null : "Network interface");
         }
 
         if (IsInstaller(record))
@@ -89,26 +59,6 @@ internal static partial class EventCatalog
                 Describe("Windows Installer recorded an installation result.", ("Status", code),
                     ("Version", record.Id == 1033 ? Field(record, "ProductVersion", "param2") : null)),
                 Identity("msi", MsiProductCode(record) ?? name), name);
-        }
-
-        if (Equal(record.Channel, "Microsoft-Windows-Kernel-PnP/Configuration") &&
-            Equal(record.Provider, "Microsoft-Windows-Kernel-PnP") &&
-            ((record.Id == 400 && record.Version <= 1) || (record.Id is 410 or 411 or 420 && record.Version == 0)))
-        {
-            var device = Field(record, "DeviceInstanceId");
-            var usb = device?.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase) == true ||
-                Field(record, "ParentDeviceInstanceId")?.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase) == true;
-            var action = record.Id switch
-            {
-                400 => "configuration",
-                410 => "start",
-                411 => "start problem",
-                _ => "removal"
-            };
-            return Make(record, Categories.Devices, "Device configuration record",
-                $"Windows recorded a {(usb ? "USB " : "")}device {action}",
-                Describe("Historical device configuration record.", ("Status", Field(record, "Status"))),
-                Identity("pnp", device));
         }
 
         return OtherChannelEvent(record) ?? Unknown(record);
@@ -252,10 +202,18 @@ internal static partial class EventCatalog
         };
         var key = UpdateIdentity(record);
         var title = string.IsNullOrEmpty(kb) ? DisplayLabel(update) : kb.ToUpperInvariant();
+        var error = Field(record, "errorCode");
+        var summary = record.Id switch
+        {
+            19 => "Windows Update finished installing this update.",
+            20 when HexCode(error) == "0x80073D02" => "Windows Update could not install this package because files or resources were in use.",
+            20 => "Windows Update could not finish installing this update.",
+            _ => "Windows Update started installing this update."
+        };
         return Make(record, Categories.Updates, kind,
             title is null ? $"Windows {char.ToLowerInvariant(kind[0])}{kind[1..]}" : $"{kind} · {title}",
-            Describe("Windows Update recorded an installation event.", ("Update", update),
-                ("Error code", Field(record, "errorCode"))), key, string.IsNullOrEmpty(kb) ? update : kb.ToUpperInvariant());
+            Describe(summary, ("Update", update), ("Error code", error)),
+            key, string.IsNullOrEmpty(kb) ? update : kb.ToUpperInvariant());
     }
 
     private static Incident? SystemEvent(EventRecord record)
@@ -311,14 +269,6 @@ internal static partial class EventCatalog
                 Disk(record, "File system error", "Windows reported a file system problem. Check that backups are current."),
             (_, 129, 0) when StorageResetProviders.Contains(record.Provider, StringComparer.OrdinalIgnoreCase) =>
                 Disk(record, "Storage reset", "Windows reset an affected storage path after it stopped responding."),
-            ("MICROSOFT-WINDOWS-KERNEL-PNP", 219, 0) =>
-                Make(record, Categories.Devices, "Device driver problem", "Windows could not load a device driver",
-                    Describe("Windows recorded a driver load problem.", ("Status", Field(record, "Status"))),
-                    Identity("pnp", Field(record, "DriverName"))),
-            ("MICROSOFT-WINDOWS-DRIVERFRAMEWORKS-USERMODE", 10110 or 10111, 1) =>
-                Make(record, Categories.Devices, "Device driver interrupted", "Windows reported a device driver interruption",
-                    "A user-mode driver host or device became unavailable.",
-                    Identity("pnp", Field(record, "InstanceId")), Field(record, "FriendlyName")),
             ("MICROSOFT-WINDOWS-WHEA-LOGGER", 17 or 19 or 47, <= 1) =>
                 Hardware(record, false),
             ("MICROSOFT-WINDOWS-WHEA-LOGGER", 18 or 20 or 46, 0) =>

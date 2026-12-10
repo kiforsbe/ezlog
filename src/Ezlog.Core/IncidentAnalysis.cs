@@ -2,6 +2,7 @@ namespace Ezlog.Core;
 
 public enum CauseBasis
 {
+    Corroborated,
     Recorded,
     Recurring,
     Timing
@@ -18,9 +19,12 @@ public enum SymptomArea
 }
 
 public sealed record CauseFinding(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, int AffectedCount,
-    IReadOnlyList<string> IncidentKeys, IReadOnlyList<string> ContextKeys);
+    IReadOnlyList<string> IncidentKeys, IReadOnlyList<string> ContextKeys)
+{
+    public IReadOnlyList<EventRecord>? EvidenceRecords { get; init; }
+}
 
-public static class IncidentAnalysis
+public static partial class IncidentAnalysis
 {
     private static readonly TimeSpan PrecedingWindow = TimeSpan.FromMinutes(5);
 
@@ -34,6 +38,7 @@ public static class IncidentAnalysis
         var start = 0;
         foreach (var target in selected.OrderBy(item => item.Timestamp))
         {
+            observations.AddRange(GraphicsCauses(target));
             if (DirectReason(target) is { } recorded)
                 observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, []));
 
@@ -63,7 +68,11 @@ public static class IncidentAnalysis
             .Select(group => new CauseFinding(group.Key.Title, group.Key.Basis, group.Key.Area, group.Key.Explanation,
                 group.Select(item => item.TargetKey).Distinct().Count(),
                 group.Select(item => item.TargetKey).Concat(group.SelectMany(item => item.ContextKeys)).Distinct().ToArray(),
-                group.SelectMany(item => item.ContextKeys).Distinct().ToArray()))
+                group.SelectMany(item => item.ContextKeys).Distinct().ToArray())
+            {
+                EvidenceRecords = group.SelectMany(item => item.EvidenceRecords ?? []).DistinctBy(record => record.Key)
+                    .OrderBy(record => record.Timestamp).ToArray()
+            })
             .Concat(RecurringFaults(selected, signatures))
             .OrderBy(item => item.Basis).ThenByDescending(item => item.AffectedCount)
             .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -99,11 +108,21 @@ public static class IncidentAnalysis
         {
             "App crash" when IsCode(exception, "C0000005") =>
                 ("Invalid memory access", "Windows recorded exception 0xC0000005. Code in the process tried to read, write, or execute an address it could not access."),
-            "Graphics engine timeout" or "Graphics driver timeout" or "Graphics driver recovery" =>
-                ("Graphics work stopped responding",
-                    "Windows recorded a graphics timeout or recovery. A stalled workload, driver problem, or hardware issue can produce this symptom."),
+            "App crash" when IsCode(exception, "C000027B") && target.Records.Any(record =>
+                EventCatalog.IsApplicationReport(record) &&
+                string.Equals(EventCatalog.Field(record, "EventName"), "APPCRASH", StringComparison.OrdinalIgnoreCase) &&
+                IsCode(EventCatalog.Field(record, "P7"), "80040154")) =>
+                ("A required Windows component was not registered",
+                    "The matching crash report gives error 0x80040154, class not registered. It does not identify which component activation failed."),
+            "App crash" when IsCode(exception, "C000027B") =>
+                ("An asynchronous Windows Runtime operation failed",
+                    "Exception 0xC000027B records a failure carried from an asynchronous operation. The original error or stack in a matching report or dump would identify the operation."),
+            "App crash" when GraphicsAppError(primary) == "887A0020" =>
+                ("Internal graphics driver error", "The app's crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported an internal driver error."),
             "Store deployment failed" when IsCode(reportCode, "80073D02") =>
                 ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use."),
+            "Update failed" when IsCode(EventCatalog.Field(primary, "errorCode"), "80073D02") =>
+                ("App files were in use", "Windows Update reported 0x80073D02. The update could not change the app package while its files or resources were in use."),
             "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true =>
                 ("Required repair files were unavailable", "Windows servicing reported 0x800F0915 while trying to repair system components."),
             "Disk operation retried" when IsCode(storageStatus, "C000009D") =>
@@ -171,7 +190,7 @@ public static class IncidentAnalysis
     }
 
     private static bool IsReportReplay(Incident item) =>
-        item.Records.Count > 1 && EventCatalog.IsApplicationReport(item.Records[0]);
+        (item.Records.Count > 1 && EventCatalog.IsApplicationReport(item.Records[0])) || IsDelayedGraphicsReport(item);
 
     private static SymptomArea? AreaOf(string category) => category switch
     {
@@ -189,5 +208,5 @@ public static class IncidentAnalysis
         string.Equals(value, $"0x{hex}", StringComparison.OrdinalIgnoreCase);
 
     private sealed record Observation(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, string TargetKey,
-        IReadOnlyList<string> ContextKeys);
+        IReadOnlyList<string> ContextKeys, IReadOnlyList<EventRecord>? EvidenceRecords = null);
 }

@@ -48,13 +48,29 @@ internal static partial class EventCatalog
                 "A graphics engine took too long to respond. Windows captured diagnostic data while it was running."),
             "0x117" => (Categories.Display, "Graphics driver timeout", "Graphics driver timed out",
                 "Windows detected a display driver timeout and captured diagnostic data."),
+            "0x142" => (Categories.Display, "App graphics access blocked", "Windows blocked an app's access to the GPU",
+                "Windows captured a diagnostic after blocking an app from using graphics hardware during timeout recovery."),
             "0x193" => (Categories.Display, "Graphics diagnostic", "Windows captured a graphics diagnostic",
                 "The Windows graphics subsystem captured diagnostic data while Windows was running. The report code does not identify why."),
+            "0x1A8" or "0x1B8" => (Categories.Display, "Black screen diagnostic", "Windows captured a black screen diagnostic",
+                "The graphics stack saved diagnostic data for a black screen."),
             _ => (Categories.Hardware, "Kernel diagnostic", "Windows kernel diagnostic",
                 "The core of Windows captured diagnostic data while it was running.")
         };
+        var capture = record.GraphicsEvidence?.CaptureHint;
+        var delayed = capture is { } time && record.Timestamp - time >= TimeSpan.FromMinutes(3);
+        if (delayed)
+            title = kind switch
+            {
+                "Graphics engine timeout" => "Earlier graphics engine timeout reported",
+                "Graphics driver timeout" => "Earlier graphics driver timeout reported",
+                "App graphics access blocked" => "Earlier app graphics block reported",
+                "Black screen diagnostic" => "Earlier black screen diagnostic reported",
+                _ => "Earlier graphics diagnostic reported"
+            };
         return Make(record, category, kind, code is null ? title : $"{title} ({code})",
-            Describe(explanation, ("Diagnostic code", code)), Identity("live-kernel", code),
+            Describe(explanation, ("Diagnostic code", code), ("Approximate capture time", capture?.LocalDateTime.ToString("g"))),
+            Identity("live-kernel", code),
             code is null ? "Kernel diagnostic" : $"{kind} ({code})");
     }
 

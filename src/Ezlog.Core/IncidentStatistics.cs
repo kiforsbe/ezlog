@@ -181,11 +181,12 @@ public static class IncidentStatistics
     private static IReadOnlyList<NearbyStatistic> Nearby(Incident[] all, Incident[] selected, CoverageWindow coverage,
         IReadOnlyList<TimelineBurst> eventGroups, TimeZoneInfo zone)
     {
-        var candidates = all.Where(IsNearbyCandidate).ToArray();
+        var candidates = all.Where(IsNearbyCandidate).Where(item => !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
+        var targets = selected.Where(item => !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
         var matches = new Dictionary<string, List<NearbyMatch>>(StringComparer.Ordinal);
         var channels = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var first = 0;
-        foreach (var target in selected)
+        foreach (var target in targets)
         {
             var lower = Shift(target.Timestamp, -NearbyWindow);
             var upper = Shift(target.Timestamp, NearbyWindow);
@@ -232,7 +233,7 @@ public static class IncidentStatistics
                 group.Count(items => items.Any(item => item.Offset > TimeSpan.Zero)),
                 entry.Value,
                 coverage.IsKnown
-                    ? selected.Count(item => coverage.Covers(new(Shift(item.Timestamp, -NearbyWindow),
+                    ? targets.Count(item => coverage.Covers(new(Shift(item.Timestamp, -NearbyWindow),
                         Shift(item.Timestamp, NearbyWindow + TimeSpan.FromTicks(1))), channels[entry.Key]))
                     : null,
                 entry.Value.GroupBy(match => (sourceGroups[match.IncidentKey], neighborGroups[match.NearbyIncidentKey]))
@@ -513,6 +514,20 @@ public static class IncidentStatistics
             return ["ezlog/Device"];
         }
 
+        if (EventCatalog.Equal(category, Categories.Devices))
+        {
+            if (kind is not null && EventCatalog.Equal(kind, EventCatalog.DeviceSoftwareInstalled) ||
+                entity is not null && series.Length > 0 && series.All(item => item.Kind == EventCatalog.DeviceSoftwareInstalled))
+            {
+                return [EventCatalog.DeviceSetupLog];
+            }
+
+            string[] required = ["System", "Microsoft-Windows-Kernel-PnP/Configuration", "ezlog/Device"];
+            return series.Any(item => item.Kind == EventCatalog.DeviceSoftwareInstalled)
+                ? [..required, EventCatalog.DeviceSetupLog]
+                : required;
+        }
+
         if (EventCatalog.Equal(category, Categories.Network) && entity is not null)
         {
             if (entity.StartsWith("wlan:", StringComparison.OrdinalIgnoreCase))
@@ -530,7 +545,6 @@ public static class IncidentStatistics
             Categories.Network => ["Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-NetworkProfile/Operational",
                 "Microsoft-Windows-NCSI/Operational"],
             Categories.Updates => ["System", "Microsoft-Windows-WindowsUpdateClient/Operational", "Application"],
-            Categories.Devices => ["System", "Microsoft-Windows-Kernel-PnP/Configuration", "ezlog/Device"],
             Categories.Printing => ["Microsoft-Windows-PrintService/Admin", "Microsoft-Windows-PrintService/Operational"],
             Categories.Protection => ["Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-CodeIntegrity/Operational"],
             _ => []

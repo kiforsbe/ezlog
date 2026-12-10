@@ -63,6 +63,13 @@ if (page.Records.Any(record => !range.Contains(record.Timestamp)))
 if (!page.Records.SequenceEqual(page.Records.OrderByDescending(record => record.Timestamp)))
     throw new InvalidOperationException("History is not ordered newest first.");
 Console.WriteLine($"History smoke read {page.Records.Count} records across {page.Coverage.Count} source statuses.");
+var graphicsIncidents = IncidentBuilder.Build(page.Records).Where(incident => incident.Category == Categories.Display).ToArray();
+var linkedGraphicsReports = graphicsIncidents.Where(incident => IncidentAnalysis.GraphicsEvidenceFor(incident) is not null).ToArray();
+var graphicsFindings = IncidentAnalysis.Analyze(graphicsIncidents, linkedGraphicsReports, range);
+Equal(false, linkedGraphicsReports.Any(incident => IncidentAnalysis.GraphicsEvidenceFor(incident)!.CaptureHint > incident.Timestamp),
+    "Graphics capture hints are no later than their report records");
+Console.WriteLine($"Graphics history resolved {linkedGraphicsReports.Length} capture-time hints. " +
+    $"{graphicsFindings.Where(item => item.Basis == CauseBasis.Corroborated).Sum(item => item.AffectedCount)} report matches have corroborating evidence.");
 var graphicsDrivers = await Task.Run(DisplayDriverInventory.Read);
 Equal(false, graphicsDrivers.Any(driver => string.IsNullOrWhiteSpace(driver.Device)), "Driver inventory reports named adapters");
 Console.WriteLine($"Current graphics inventory read {graphicsDrivers.Count} adapters.");

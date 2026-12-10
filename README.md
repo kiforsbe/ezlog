@@ -6,7 +6,7 @@ ezlog is a local WinUI 3 app for finding out what happened on your Windows PC. S
 
 **Statistics** breaks totals down by app, device or recorded outcome. Select a contributor to see when incidents happened, which other events occurred nearby and which recoveries Windows recorded. **Open in Timeline** carries the selection and date range back to the original incidents.
 
-Timeline details and Statistics identify symptoms from the available Windows records and rank possible causes by the strength of the evidence. Graphics investigations can also show the PC's currently installed display drivers. Timing clues and current hardware information are labeled so they can be interpreted in context.
+Timeline details and Statistics identify symptoms from the available Windows records and rank possible causes by the strength of the evidence. Graphics investigations can check the original capture time for supporting System events and show the PC's currently installed display drivers. See the [diagnostic evidence and research](docs/diagnostic-research.md) for what Windows can tell ezlog about each type of problem.
 
 ## Build and run
 
