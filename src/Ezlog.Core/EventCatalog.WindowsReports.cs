@@ -129,12 +129,12 @@ internal static partial class EventCatalog
             Identity("wer-app", name), name);
     }
 
-    private static string? HexCode(string? value)
+    private static string? HexCode(string? value, string format = "X")
     {
         if (value?.StartsWith("0x", StringComparison.OrdinalIgnoreCase) == true)
             value = value[2..];
         return uint.TryParse(value, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var parsed)
-            ? $"0x{parsed:X}"
+            ? $"0x{parsed.ToString(format, CultureInfo.InvariantCulture)}"
             : null;
     }
 

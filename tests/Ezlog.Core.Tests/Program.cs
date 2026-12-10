@@ -6,6 +6,8 @@ var checks = new (string Name, Action Run)[]
     ("Windows problem reports explain known signatures and label unknown ones", ReportDescriptions),
     ("Repeated report entries group only with matching IDs and signatures", RepeatedReports),
     ("Timeline bursts preserve consecutive, same-source events and exact members", TimelineBursts),
+    ("Event previews identify the affected item and carry useful facts", EventPreviews),
+    ("Statistics groups repeated events and retains exact nearby matches", GroupedStatistics),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),
@@ -152,6 +154,41 @@ static void TimelineBursts()
     var updated = TimelineBurst.Group([prepend, ..scope], TimeZoneInfo.Utc);
     Expect(updated[0].Key == groups[0].Key && updated[0].Incidents.Count == 3,
         "Receiving a newer adjacent event keeps the expansion key");
+}
+
+static void EventPreviews()
+{
+    var crash = AppCrash(1, At(2), "Photo Editor") with
+    {
+        Fields = Fields(("AppName", "Photo Editor"), ("ModuleName", "render.dll"), ("ExceptionCode", "c0000005"))
+    };
+    var disk = Record("System", "disk", 153, 2, At(2), ("DiskNumber", "2"));
+    var entries = IncidentBuilder.Build([crash, disk]).ToDictionary(item => item.Kind);
+    var app = IncidentDescription.Create(entries["App crash"]);
+    Expect(app.Preview.Contains("render.dll") && app.Details.Any(line => line.Contains("0xC0000005")) &&
+        !app.Preview.Contains("Windows recorded an application crash"), "The row carries a crash clue");
+    var storage = IncidentDescription.Create(entries["Disk operation retried"]);
+    Expect(storage.Affected == "Disk 2" && storage.Preview.Contains("Disk 2") &&
+        storage.Summary.Contains("first attempt"), "Identify the disk and explain what a retry means");
+}
+
+static void GroupedStatistics()
+{
+    var start = At(2, 10);
+    var incidents = IncidentBuilder.Build([
+        AppCrash(1, start, "Photo Editor"),
+        AppCrash(2, start.AddSeconds(15), "Photo Editor"),
+        Record("System", "Display", 4101, 3, start.AddSeconds(35)),
+        Record("System", "Display", 4101, 4, start.AddSeconds(40))
+    ]);
+    var report = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), Categories.Apps, null, TimeZoneInfo.Utc);
+    var nearby = report.Nearby.Single();
+    var group = nearby.Groups.Single();
+    Expect(report.Count == 2 && report.EventGroups.Single().Incidents.Count == 2 &&
+        nearby.Count == 2 && nearby.Matches.Count == 4 && group.Matches.Count == 4,
+        "Two grouped crashes and two nearby recoveries retain all four pairs");
+    Expect(group.Incidents.Select(item => item.Key).ToHashSet().SetEquals(incidents.Select(item => item.Key)),
+        "Grouped analysis links to the exact events it describes");
 }
 
 static void EvidenceKeys()

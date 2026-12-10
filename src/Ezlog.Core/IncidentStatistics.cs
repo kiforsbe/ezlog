@@ -9,8 +9,10 @@ public sealed record StatisticBucket(DateRange Range, string Label, int Count, I
 
 public sealed record NearbyMatch(string IncidentKey, string NearbyIncidentKey, TimeSpan Offset);
 
+public sealed record NearbyEvidenceGroup(IReadOnlyList<Incident> Incidents, IReadOnlyList<NearbyMatch> Matches);
+
 public sealed record NearbyStatistic(string Kind, int Count, int Before, int After,
-    IReadOnlyList<NearbyMatch> Matches, int? FullyCovered);
+    IReadOnlyList<NearbyMatch> Matches, int? FullyCovered, IReadOnlyList<NearbyEvidenceGroup> Groups);
 
 public sealed record StatisticSignature(string Label, int Count, IReadOnlyList<string> IncidentKeys);
 
@@ -42,7 +44,8 @@ public sealed record StatisticsReport(
     RecoveryStatistic Recovery,
     StatisticComparison? Comparison,
     StatisticBurst? Burst,
-    IReadOnlyList<StatisticChange> Changes);
+    IReadOnlyList<StatisticChange> Changes,
+    IReadOnlyList<TimelineBurst> EventGroups);
 
 public static class IncidentStatistics
 {
@@ -64,6 +67,7 @@ public static class IncidentStatistics
         var selected = series.Where(item => range.Contains(item.Timestamp)).ToArray();
         var windowContext = new CoverageWindow(coverage, loadedRange);
         var channels = SeriesChannels(category, kind, entityKey, series);
+        var eventGroups = GroupEvents(selected, timeZone);
         return new StatisticsReport(
             selected.Length,
             AffectedDays(selected, timeZone),
@@ -72,13 +76,18 @@ public static class IncidentStatistics
             Keys(selected),
             Contributors(selected),
             Buckets(selected, range, timeZone),
-            Nearby(all, selected, windowContext),
+            Nearby(all, selected, windowContext, eventGroups, timeZone),
             Signatures(selected),
             Recovery(scope.Where(item => range.Contains(item.Timestamp)).ToArray(), selected, all, windowContext),
             Comparison(series, selected, range, channels, timeZone, windowContext),
             Burst(selected),
-            Changes(all, series, range, channels, windowContext));
+            Changes(all, series, range, channels, windowContext),
+            eventGroups.Where(group => group.Incidents.Count > 1).ToArray());
     }
+
+    private static IReadOnlyList<TimelineBurst> GroupEvents(IEnumerable<Incident> events, TimeZoneInfo zone) =>
+        TimelineBurst.Group(events.OrderByDescending(item => item.Timestamp)
+            .ThenBy(item => item.Key, StringComparer.Ordinal).ToArray(), zone);
 
     private static IReadOnlyList<StatisticContributor> Contributors(Incident[] selected) =>
         selected.GroupBy(item => item.EntityKey, StringComparer.OrdinalIgnoreCase)
@@ -169,7 +178,8 @@ public static class IncidentStatistics
         return new(local, offset);
     }
 
-    private static IReadOnlyList<NearbyStatistic> Nearby(Incident[] all, Incident[] selected, CoverageWindow coverage)
+    private static IReadOnlyList<NearbyStatistic> Nearby(Incident[] all, Incident[] selected, CoverageWindow coverage,
+        IReadOnlyList<TimelineBurst> eventGroups, TimeZoneInfo zone)
     {
         var candidates = all.Where(IsNearbyCandidate).ToArray();
         var matches = new Dictionary<string, List<NearbyMatch>>(StringComparer.Ordinal);
@@ -208,6 +218,12 @@ public static class IncidentStatistics
             }
         }
 
+        if (matches.Count == 0)
+            return [];
+
+        var sourceGroups = GroupKeyByIncident(eventGroups);
+        var neighborGroups = GroupKeyByIncident(GroupEvents(all, zone));
+        var incidentsByKey = all.ToDictionary(item => item.Key);
         return matches.Select(entry =>
         {
             var group = entry.Value.GroupBy(match => match.IncidentKey).ToArray();
@@ -218,12 +234,26 @@ public static class IncidentStatistics
                 coverage.IsKnown
                     ? selected.Count(item => coverage.Covers(new(Shift(item.Timestamp, -NearbyWindow),
                         Shift(item.Timestamp, NearbyWindow + TimeSpan.FromTicks(1))), channels[entry.Key]))
-                    : null);
+                    : null,
+                entry.Value.GroupBy(match => (sourceGroups[match.IncidentKey], neighborGroups[match.NearbyIncidentKey]))
+                    .Select(items =>
+                    {
+                        var pairs = items.OrderBy(match => match.Offset.Duration()).ToArray();
+                        var events = pairs.SelectMany(match => new[] { match.IncidentKey, match.NearbyIncidentKey })
+                            .Distinct().Select(key => incidentsByKey[key]).OrderBy(item => item.Timestamp).ToArray();
+                        return new NearbyEvidenceGroup(events, pairs);
+                    })
+                    .OrderByDescending(items => items.Incidents[^1].Timestamp).ToArray());
         }).OrderByDescending(item => item.Count).ThenBy(item => item.Kind, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
+    private static Dictionary<string, string> GroupKeyByIncident(IReadOnlyList<TimelineBurst> groups) =>
+        groups.SelectMany(group => group.Incidents.Select(item => (item.Key, GroupKey: group.Key)))
+            .ToDictionary(item => item.Key, item => item.GroupKey);
+
     private static bool IsNearbyCandidate(Incident item) => item.Kind is
-        "Graphics driver recovery" or "Low virtual memory" or "Disk operation retried" or "Disk unexpectedly removed" or
+        "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" or "Graphics diagnostic" or
+        "Low virtual memory" or "Disk operation retried" or "Disk unexpectedly removed" or
         "File system error" or "Storage reset" or "Wi-Fi disconnected" or "Wi-Fi connection failed" or "Network disconnected" or
         "Internet reachability changed" or "Unexpected restart" or "Stop error" or "Sleep started" or "Resumed from sleep" or
         "Standby started" or "Standby ended" or "Wake details" or "Update installed" or "Update failed" or
@@ -231,33 +261,34 @@ public static class IncidentStatistics
 
     private static IReadOnlyList<StatisticSignature> Signatures(Incident[] selected)
     {
-        return selected.GroupBy(Signature, StringComparer.OrdinalIgnoreCase).Select(group =>
-                new StatisticSignature(group.Key, group.Count(), Keys(group)))
+        return selected.Select(item => (Event: item, Label: Signature(item)))
+            .Where(item => item.Label is not null).GroupBy(item => item.Label!, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new StatisticSignature(group.Key, group.Count(), group.Select(item => item.Event.Key).ToArray()))
             .OrderByDescending(item => item.Count).ThenBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
-        static string Signature(Incident incident)
+        static string? Signature(Incident incident)
         {
             var primary = incident.Records.FirstOrDefault();
             if (primary is null)
             {
-                return incident.Kind;
+                return null;
             }
 
-            var known = incident.Kind switch
+            (string Label, string? Value)[] known = incident.Kind switch
             {
-                "App crash" => new[] { EventCatalog.Field(primary, "AppVersion"), EventCatalog.Field(primary, "ModuleName"),
-                    EventCatalog.Field(primary, "ExceptionCode") },
-                "App hang" => [EventCatalog.Field(primary, "AppVersion"), EventCatalog.Field(primary, "HangType")],
+                "App crash" => [("App version", EventCatalog.Field(primary, "AppVersion")),
+                    ("Faulting module", EventCatalog.Field(primary, "ModuleName")),
+                    ("Exception code", EventCatalog.Field(primary, "ExceptionCode"))],
+                "App hang" => [("App version", EventCatalog.Field(primary, "AppVersion")), ("Hang type", EventCatalog.Field(primary, "HangType"))],
                 "Wi-Fi disconnected" or "Wi-Fi connection failed" =>
-                    [EventCatalog.Field(primary, "Reason", "FailureReason"), EventCatalog.Field(primary, "ReasonCode")],
-                "Update failed" => [EventCatalog.Field(primary, "errorCode")],
-                "Protection action taken" or "Protection action failed" => [EventCatalog.Field(primary, "Action Name"),
-                    EventCatalog.Field(primary, "Error Code")],
+                    [("Reason", EventCatalog.Field(primary, "Reason", "FailureReason")), ("Code", EventCatalog.Field(primary, "ReasonCode"))],
+                "Update failed" => [("Error code", EventCatalog.Field(primary, "errorCode"))],
+                "Protection action taken" or "Protection action failed" => [("Action", EventCatalog.Field(primary, "Action Name")),
+                    ("Error code", EventCatalog.Field(primary, "Error Code"))],
                 _ => []
             };
-            return known.Any(value => value is not null)
-                ? $"{incident.Kind} · {string.Join(" · ", known.Select(value => value ?? "Unknown"))}"
-                : incident.Kind;
+            var details = known.Where(item => item.Value is not null).Select(item => $"{item.Label}: {item.Value}").ToArray();
+            return details.Length == 0 ? null : $"{incident.Kind} · {string.Join(" · ", details)}";
         }
     }
 

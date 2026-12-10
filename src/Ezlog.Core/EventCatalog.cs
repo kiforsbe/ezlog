@@ -46,14 +46,15 @@ internal static partial class EventCatalog
         if (Equal(record.Channel, WlanLog) && Equal(record.Provider, "Microsoft-Windows-WLAN-AutoConfig") &&
             record.Version == 0 && record.Id is 8001 or 8002 or 8003)
         {
-            var topic = record.Id switch
+            var (topic, description) = record.Id switch
             {
-                8001 => "Wi-Fi connected",
-                8002 => "Wi-Fi connection failed",
-                _ => "Wi-Fi disconnected"
+                8001 => ("Wi-Fi connected", "The Wi-Fi adapter joined a wireless network."),
+                8002 => ("Wi-Fi connection failed", "The Wi-Fi adapter tried to join a wireless network and could not connect."),
+                _ => ("Wi-Fi disconnected", "The Wi-Fi adapter left its wireless network.")
             };
             return Make(record, Categories.Network, topic, topic,
-                Describe("Windows recorded wireless connection activity.", ("Reported reason", Field(record, "Reason", "FailureReason")),
+                Describe(description, ("Network", Field(record, "SSID", "ProfileName")),
+                    ("Reported reason", Field(record, "Reason", "FailureReason")),
                     ("Reason code", Field(record, "ReasonCode"))),
                 Identity("wlan", Field(record, "InterfaceGuid")), Field(record, "InterfaceDescription"));
         }
@@ -63,7 +64,7 @@ internal static partial class EventCatalog
         {
             var kind = record.Id == 10000 ? "Network connected" : "Network disconnected";
             return Make(record, Categories.Network, kind, kind,
-                "Windows recorded a local network profile transition. The profile does not identify a physical adapter.",
+                record.Id == 10000 ? "Windows connected to this local network." : "Windows lost its connection to this local network.",
                 Identity("network-profile", Field(record, "Guid")), Field(record, "Name"));
         }
 
@@ -229,9 +230,13 @@ internal static partial class EventCatalog
         var title = name is null
             ? (hung ? "An app stopped responding" : "An app closed unexpectedly")
             : $"{name} {(hung ? "stopped responding" : "closed unexpectedly")}";
-        var description = Describe(hung ? "Windows recorded an application hang." : "Windows recorded an application crash.",
+        var exceptionValue = Field(record, "ExceptionCode");
+        var exception = HexCode(exceptionValue, "X8") ?? exceptionValue;
+        var description = Describe(hung ? "The app stopped responding to Windows."
+                : "The app closed unexpectedly.",
             ("App version", Field(record, "AppVersion")), ("Faulting module", FileName(Field(record, "ModuleName"))),
-            ("Exception code", Field(record, "ExceptionCode")), ("Hang type", Field(record, "HangType")));
+            ("Exception code", exception == "0xC0000005" ? $"{exception} (access violation)" : exception),
+            ("Hang type", Field(record, "HangType")));
         return Make(record, Categories.Apps, kind, title, description, id, name);
     }
 
@@ -299,7 +304,8 @@ internal static partial class EventCatalog
                     "Windows recorded a timeout and recovery. Nearby events can help narrow the time of a screen interruption.",
                     "display:timeout", "Graphics driver"),
             ("MICROSOFT-WINDOWS-RESOURCE-EXHAUSTION-DETECTOR", 2004, 0) => LowMemory(record),
-            ("DISK", 153, 0) => Disk(record, "Disk operation retried", "Windows retried a disk operation."),
+            ("DISK", 153, 0) => Disk(record, "Disk operation retried",
+                "A disk operation did not complete on the first attempt, so Windows tried it again."),
             ("DISK", 157, 0) => Disk(record, "Disk unexpectedly removed", "Windows reported an unexpected disk removal."),
             ("NTFS" or "MICROSOFT-WINDOWS-NTFS", 55, 0) =>
                 Disk(record, "File system error", "Windows reported a file system problem. Check that backups are current."),
@@ -367,8 +373,13 @@ internal static partial class EventCatalog
 
     private static Incident Disk(EventRecord record, string kind, string description)
     {
-        var drive = Field(record, "DriveName", "DeviceName", "DiskNumber", "DeviceGuid");
-        return Make(record, Categories.Storage, kind, kind, description, Identity("storage", drive), drive);
+        var number = Field(record, "DiskNumber", "DeviceNumber");
+        var drive = Field(record, "DriveName", "DeviceName") ?? (number is null ? null : $"Disk {number}")
+            ?? Field(record, "DeviceGuid");
+        return Make(record, Categories.Storage, kind, kind,
+            Describe(description, ("Disk number", number), ("Block address", Field(record, "Lba", "LogicalBlockAddress")),
+                ("Status code", Field(record, "Status", "StatusCode"))),
+            Identity("storage", drive), drive);
     }
 
     private static Incident Hardware(EventRecord record, bool uncorrected)

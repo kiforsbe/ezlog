@@ -156,8 +156,6 @@ public sealed partial class MainWindow
             if (burst.Incidents.Count > 1 && expandedBursts.Contains(burst.Key))
                 page.AddRange(burst.Incidents.Skip(1).Select(incident => (incident, (TimelineBurst?)null, true)));
         }
-        var relevantCounts = results.GroupBy(incident => (incident.Kind, incident.EntityKey))
-            .ToDictionary(group => group.Key, group => group.Count());
         var keys = page.Select(row => row.Incident.Key).ToHashSet(StringComparer.Ordinal);
         updatingTimeline = true;
         try
@@ -175,7 +173,6 @@ public sealed partial class MainWindow
                 var date = incident.Timestamp.LocalDateTime.Date;
                 var showDay = day != date;
                 day = date;
-                var count = relevantCounts[(incident.Kind, incident.EntityKey)];
                 if (index >= timelineRows.Count || timelineRows[index].Incident.Key != incident.Key)
                 {
                     var existing = -1;
@@ -195,7 +192,7 @@ public sealed partial class MainWindow
                         timelineRows.Insert(index, prior);
                     }
                 }
-                timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, count, burst, child,
+                timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, burst, child,
                     burst is not null && expandedBursts.Contains(burst.Key));
             }
 
@@ -288,13 +285,22 @@ public sealed partial class MainWindow
         var panel = TimelineDetail;
         panel.Children.Clear();
         panel.Children.Add(Heading(incident.Title, title: true));
-        panel.Children.Add(Text($"{LocalStamp(incident.Timestamp)}  ·  {incident.Timestamp.ToLocalTime():zzz}", secondary: true));
-        panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What Windows recorded"));
-        panel.Children.Add(Text(incident.Description));
+        panel.Children.Add(Text($"Recorded {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}", secondary: true));
+        var description = IncidentDescription.Create(incident);
+        panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What happened"));
+        panel.Children.Add(Text(description.Summary));
+        if (description.Affected is { } affected && !incident.Title.Contains(affected, StringComparison.OrdinalIgnoreCase))
+            panel.Children.Add(Text($"Affected · {affected}"));
+        if (description.Details.Count > 0)
+        {
+            panel.Children.Add(Heading("Details Windows captured"));
+            foreach (var fact in description.Details)
+                panel.Children.Add(Text(fact));
+        }
         if (recurrence > 0 && incident.Category != Categories.Markers)
         {
-            panel.Children.Add(Text($"{recurrence:N0} {(recurrence == 1 ? "event" : "events")} of this type for {incident.EntityName ?? "this source"} in the selected date range.",
-                secondary: true));
+            if (recurrence > 1)
+                panel.Children.Add(Text($"{recurrence:N0} matching events in the selected date range.", secondary: true));
             if (recurrence > 1 && drill?.Interval is null)
             {
                 panel.Children.Add(Action("See recurrence in Statistics", (_, _) =>
@@ -308,7 +314,8 @@ public sealed partial class MainWindow
 
         if (incident.Records.Count > 0)
         {
-            panel.Children.Add(Heading("Supporting records"));
+            panel.Children.Add(Heading(incident.Records[0].Channel == "ezlog/Device"
+                ? "Original USB notification" : "Original Windows records"));
             foreach (var record in incident.Records.Take(3))
                 panel.Children.Add(RecordDetail(record));
             if (incident.Records.Count > 3)
@@ -336,25 +343,27 @@ public sealed partial class MainWindow
             }
         }
 
-        panel.Children.Add(Heading("Nearby events"));
-        panel.Children.Add(Text("Within 5 minutes. Timing alone can't establish a cause.", secondary: true));
-        if (nearby.Length == 0)
+        var interval = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1));
+        var nearbyGroups = TimelineBurst.Group(nearby.OrderByDescending(item => item.Timestamp)
+            .ThenBy(item => item.Key, StringComparer.Ordinal).ToArray(), TimeZoneInfo.Local)
+            .OrderBy(group => group.Incidents.Min(item => (item.Timestamp - incident.Timestamp).Duration())).ToArray();
+        panel.Children.Add(Heading("What else happened nearby"));
+        panel.Children.Add(Text("Events within 5 minutes. Timing alone can't establish a cause.", secondary: true));
+        if (nearbyGroups.Length == 0)
             panel.Children.Add(Text("No nearby events in the available records.", secondary: true));
-        foreach (var item in nearby.Take(6))
+        foreach (var group in nearbyGroups.Take(6))
         {
-            var current = item;
-            var text = $"{SignedOffset(current.Timestamp - incident.Timestamp)}  ·  {current.Title}";
+            var closest = group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!;
+            var amount = group.Incidents.Count > 1 ? $" ×{group.Incidents.Count}" : "";
+            var text = $"{closest.Title}{amount} · {DescribeOffset(closest.Timestamp - incident.Timestamp)}";
             panel.Children.Add(Action(text, (_, _) =>
-            {
-                var interval = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1));
-                OpenTimeline(new DrillFilter("Nearby events", null, null, Interval: interval), current.Key);
-            }));
+                DrillTo(group.Incidents.Select(item => item.Key).Append(incident.Key), "Nearby events", interval, closest.Key)));
         }
-        if (nearby.Length > 6)
+        if (nearbyGroups.Length > 6)
             panel.Children.Add(Action($"Open all {nearby.Length} nearby events", (_, _) =>
                 OpenTimeline(new DrillFilter("Nearby events", null, null,
                     Keys: nearby.Select(item => item.Key).ToHashSet(StringComparer.Ordinal),
-                    Interval: new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1))))));
+                    Interval: interval))));
 
         if (incident.Records.Count > 0)
             panel.Children.Add(Action("Copy redacted summary…", async (_, _) => await CopySummaryAsync(incident)));
@@ -448,13 +457,9 @@ public sealed partial class MainWindow
         }
     }
 
-    private static string SignedOffset(TimeSpan offset)
-    {
-        if (offset.Duration() < TimeSpan.FromSeconds(1))
-            return "0s";
-
-        return (offset < TimeSpan.Zero ? "−" : "+") + FormatDuration(offset.Duration());
-    }
+    private static string DescribeOffset(TimeSpan offset) => offset.Duration() < TimeSpan.FromSeconds(1)
+        ? "at the same time"
+        : $"{FormatDuration(offset.Duration())} {(offset < TimeSpan.Zero ? "before" : "after")}";
 
     private static string FormatDuration(TimeSpan span)
     {
@@ -493,7 +498,7 @@ public sealed class TimelineRow : INotifyPropertyChanged
     private bool expanded;
     private bool isChild;
 
-    internal void Update(Incident incident, string day, bool showDay, int recurrence, TimelineBurst? burst,
+    internal void Update(Incident incident, string day, bool showDay, TimelineBurst? burst,
         bool child, bool burstExpanded)
     {
         var oldAccessibleName = AccessibleName;
@@ -534,9 +539,8 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(BurstVisibility));
         if (oldDisclosureName != DisclosureName)
             Changed(nameof(DisclosureName));
-        var subtitle = burst is null
-            ? FormatSubtitle(incident, recurrence)
-            : FormatBurst(burst);
+        var preview = IncidentDescription.Create(incident).Preview;
+        var subtitle = burst is null ? preview : $"{FormatBurst(burst)}\n{preview}";
         if (Subtitle != subtitle)
         {
             Subtitle = subtitle;
@@ -553,11 +557,6 @@ public sealed class TimelineRow : INotifyPropertyChanged
         var label = $"{burst.Incidents.Count:N0} events in a row";
         return first == last ? label : $"{label} · {first:HH:mm:ss}–{last:HH:mm:ss}";
     }
-
-    private static string FormatSubtitle(Incident incident, int recurrence) =>
-        incident.Category == Categories.Other ? incident.Description
-            : recurrence > 1 && incident.EntityKey is not null ? $"{incident.Kind}  ·  {recurrence:N0} occurrences"
-            : incident.Kind;
 
     private void Changed([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

@@ -90,15 +90,22 @@ try {
     }
 
     $expand = Wait-For 'the collapsed disk retry group' { Find-Control 'Expand 3 events: Disk operation retried' }
+    $null = Wait-For 'the affected disk and explanation in the timeline row' {
+        Find-Control 'Disk 2.*first attempt' -Regex
+    }
     Select-Control $expand
     $null = Wait-For 'the expanded disk retry group' { Find-Control 'Collapse 3 events: Disk operation retried' }
     Select-Control (Wait-For 'an individual disk retry' {
-        Find-Control '^.+, Disk operation retried, Disk operation retried' -Regex
+        Find-Control '^.+, Disk operation retried, Disk 2' -Regex
     })
+    $null = Wait-For 'the identified disk in event details' { Find-Control 'Affected.*Disk 2' -Regex }
+    $null = Wait-For 'the plain-language explanation in the event details' {
+        Find-Control '^A disk operation did not complete on the first attempt' -Regex
+    }
     $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
     Select-Control (Find-Control 'Collapse 3 events: Disk operation retried')
     $null = Wait-For 'the disk retry group collapsed again' { Find-Control 'Expand 3 events: Disk operation retried' }
-    if (Find-Control '^.+, Disk operation retried, Disk operation retried' -Regex) {
+    if (Find-Control '^.+, Disk operation retried, Disk 2' -Regex) {
         throw 'Individual disk retries should be hidden when the group is collapsed.'
     }
 
@@ -115,13 +122,31 @@ try {
     $null = Wait-For 'the Photo Editor filter on Timeline' { Find-Control 'Photo Editor.*\u00D7' -Regex }
     $null = Wait-For 'the seven filtered events' { Find-Control '7 events' }
     Select-Control (Wait-For 'a filtered Photo Editor incident' {
-        Find-Control '^.+, Photo Editor closed unexpectedly, App crash' -Regex
+        Find-Control '^.+, Photo Editor closed unexpectedly, Faulting module: render.dll' -Regex
     })
     $null = Wait-For 'the original application error' { Find-Control 'Application Error.*1000' -Regex }
+    $null = Wait-For 'the exception displayed outside the original record' {
+        Find-Control 'Exception code: 0xC0000005' -Regex
+    }
     Select-Control (Wait-For 'Statistics navigation on return' { Find-Control 'Statistics' })
     $null = Wait-For 'the retained synthesis selection' { Find-Control '^7 (events|crashes) across ' -Regex }
 
-    Write-Output 'Native UI smoke passed: Timeline event groups, date range, expandable statistics, synthesis and filtered drill-down.'
+    Select-Control (Wait-For 'storage statistics' { Find-Control '^Storage warnings, 3 events' -Regex })
+    $burst = Wait-For 'the three matching events grouped in Statistics' { Find-Control '3 events in 1 short burst' }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    do {
+        $pattern = $null
+        if ($burst.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref] $pattern)) {
+            $pattern.Expand()
+            break
+        }
+        $burst = $walker.GetParent($burst)
+    } while ($null -ne $burst)
+    Select-Control (Wait-For 'the link to the exact disk retries' { Find-Control '^Disk operation retried .3 . ' -Regex })
+    $null = Wait-For 'the exact three events in Timeline' { Find-Control '3 events' }
+    $null = Wait-For 'the disk group in the filtered Timeline' { Find-Control 'Expand 3 events: Disk operation retried' }
+
+    Write-Output 'Native UI smoke passed: at-a-glance Timeline, event details, grouped Statistics and filtered drill-down.'
 }
 finally {
     $process.Refresh()

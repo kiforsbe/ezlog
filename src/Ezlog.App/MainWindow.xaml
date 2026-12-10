@@ -114,6 +114,7 @@
                                             <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                                TextWrapping="Wrap" MaxLines="2"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                         <Button Grid.Column="3" Click="TimelineBurst_Click"

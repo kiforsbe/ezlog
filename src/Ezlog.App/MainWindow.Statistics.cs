@@ -178,7 +178,7 @@ public sealed partial class MainWindow
             var result = await Task.Run(() => IncidentStatistics.Build(snapshot, activeRange, row.Category,
                 row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity), lifetime.Token);
             if (generation == statisticsGeneration && !lifetime.IsCancellationRequested)
-                RenderStatistics(row, result, snapshot);
+                RenderStatistics(row, result);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RenderStatistics(StatisticRow row, StatisticsReport result, IReadOnlyList<Incident> snapshot)
+    private void RenderStatistics(StatisticRow row, StatisticsReport result)
     {
         var sameSelection = renderedStatisticsSelection == row.Key;
         var scrollOffset = sameSelection ? StatisticsDetailScroll.VerticalOffset : 0;
@@ -220,6 +220,7 @@ public sealed partial class MainWindow
             OpenTimeline(new DrillFilter(title, row.Category, row.Key.EntityKey,
                 Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity))));
 
+        AddEventGroups(target, result);
         if (result.Buckets.Count > 0)
         {
             target.Children.Add(Heading("Events over time"));
@@ -233,15 +234,49 @@ public sealed partial class MainWindow
         if (result.Comparison is { } comparison)
         {
             target.Children.Add(Heading("Compared with the previous period"));
-            target.Children.Add(Action($"{comparison.PreviousCount:N0} previous events across {comparison.PreviousAffectedDays:N0} days",
+            target.Children.Add(Action($"{comparison.CurrentCount:N0} this period · {comparison.PreviousCount:N0} in the previous equal-length period",
                 (_, _) => DrillTo(comparison.PreviousIncidentKeys, "Previous period", comparison.PreviousRange)));
         }
 
-        AddNearby(target, result, snapshot);
+        AddNearby(target, result, eventNoun);
         AddRecovery(target, result);
         AddSignatures(target, result);
         AddChanges(target, result);
         StatisticsDetailScroll.ChangeView(null, scrollOffset, null, true);
+    }
+
+    private void AddEventGroups(StackPanel target, StatisticsReport result)
+    {
+        if (result.EventGroups.Count == 0)
+            return;
+
+        var count = result.EventGroups.Sum(group => group.Incidents.Count);
+        var groups = result.EventGroups.Count;
+        var expander = new Expander
+        {
+            Header = Text($"{count:N0} events in {groups:N0} short {(groups == 1 ? "burst" : "bursts")}"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        expander.Expanding += (_, _) =>
+        {
+            if (expander.Content is not null)
+                return;
+            var content = new StackPanel { Spacing = 8 };
+            foreach (var group in result.EventGroups.Take(12))
+            {
+                var latest = group.Incidents[0];
+                var earliest = group.Incidents[^1];
+                var dates = $"{earliest.Timestamp.ToLocalTime():ddd d MMM, HH:mm:ss}–{latest.Timestamp.ToLocalTime():HH:mm:ss}";
+                content.Children.Add(Action($"{latest.Title} ×{group.Incidents.Count} · {dates}", (_, _) =>
+                    DrillTo(group.Incidents.Select(item => item.Key), latest.Title)));
+            }
+            if (groups > 12)
+                content.Children.Add(Action("Open all events in bursts", (_, _) =>
+                    DrillTo(result.EventGroups.SelectMany(group => group.Incidents).Select(item => item.Key), "Events in bursts")));
+            expander.Content = content;
+        };
+        target.Children.Add(expander);
     }
 
     private ScrollViewer Chart(IReadOnlyList<StatisticBucket> buckets, StatisticRow row)
@@ -295,9 +330,9 @@ public sealed partial class MainWindow
         };
     }
 
-    private void AddNearby(StackPanel target, StatisticsReport result, IReadOnlyList<Incident> snapshot)
+    private void AddNearby(StackPanel target, StatisticsReport result, string eventNoun)
     {
-        target.Children.Add(Heading("Nearby events"));
+        target.Children.Add(Heading("What else happened nearby"));
         target.Children.Add(Text("Within 5 minutes of an event. Timing alone can't establish a cause.", secondary: true));
         if (result.Nearby.Count == 0)
         {
@@ -305,13 +340,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        var incidentsByKey = snapshot.ToDictionary(item => item.Key);
         foreach (var nearby in result.Nearby)
         {
-            var coverageText = nearby.FullyCovered is { } covered ? $" · {covered} fully covered" : "";
+            var frequency = result.Count == 1 ? "near the selected event" : $"near {nearby.Count:N0} of {result.Count:N0} {eventNoun}";
             var expander = new Expander
             {
-                Header = Text($"{nearby.Kind} · near {nearby.Count} of {result.Count} events{coverageText}"),
+                Header = Text($"{nearby.Kind} · {frequency}"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
@@ -320,19 +354,25 @@ public sealed partial class MainWindow
                 if (expander.Content is not null)
                     return;
                 var detail = new StackPanel { Spacing = 8 };
-                detail.Children.Add(Text($"{nearby.Before} before · {nearby.After} after", secondary: true));
-                foreach (var match in nearby.Matches.Take(20))
+                detail.Children.Add(Text($"Seen before {nearby.Before:N0} and after {nearby.After:N0} of the selected events.", secondary: true));
+                if (nearby.FullyCovered is { } covered && covered < result.Count)
+                    detail.Children.Add(Text($"Windows history covers the full window around {covered:N0} of {result.Count:N0} {eventNoun}.", secondary: true));
+                foreach (var group in nearby.Groups.Take(20))
                 {
-                    if (!incidentsByKey.TryGetValue(match.IncidentKey, out var selected) ||
-                        !incidentsByKey.TryGetValue(match.NearbyIncidentKey, out var neighbor))
-                        continue;
-                    var label = $"{LocalStamp(selected.Timestamp)}: {SignedOffset(match.Offset)} · {neighbor.Title}";
+                    var match = group.Matches[0];
+                    var selected = group.Incidents.First(item => item.Key == match.IncidentKey);
+                    var neighbor = group.Incidents.First(item => item.Key == match.NearbyIncidentKey);
+                    var nearbyCount = group.Matches.Select(pair => pair.NearbyIncidentKey).Distinct().Count();
+                    var selectedCount = group.Matches.Select(pair => pair.IncidentKey).Distinct().Count();
+                    var label = group.Matches.Count == 1
+                        ? $"{neighbor.Title} · {DescribeOffset(match.Offset)} · {LocalStamp(selected.Timestamp)}"
+                        : $"{neighbor.Title} ×{nearbyCount:N0} · near {selectedCount:N0} {(selectedCount == 1 ? "event" : "events")}"
+                            + $" · closest {DescribeOffset(match.Offset)} · {LocalStamp(group.Incidents[0].Timestamp)}";
                     detail.Children.Add(Action(label, (_, _) =>
-                        DrillTo(new[] { selected.Key, neighbor.Key }, "Nearby event pair",
-                            new DateRange(Min(selected.Timestamp, neighbor.Timestamp),
-                                Max(selected.Timestamp, neighbor.Timestamp).AddTicks(1)), neighbor.Key)));
+                        DrillTo(group.Incidents.Select(item => item.Key), "Nearby events",
+                            new DateRange(group.Incidents[0].Timestamp, group.Incidents[^1].Timestamp.AddTicks(1)), neighbor.Key)));
                 }
-                if (nearby.Matches.Count > 20)
+                if (nearby.Groups.Count > 20)
                 {
                     detail.Children.Add(Action("See all matching events", (_, _) =>
                         DrillTo(nearby.Matches.SelectMany(match => new[] { match.IncidentKey, match.NearbyIncidentKey }),
@@ -349,8 +389,8 @@ public sealed partial class MainWindow
         var recovery = result.Recovery;
         if (recovery.Completed.Count == 0 && recovery.Unknown == 0)
             return;
-        target.Children.Add(Heading("Recovery"));
-        target.Children.Add(Text($"{recovery.Completed.Count} matched sequences · {recovery.Unknown} with unknown outcome", secondary: true));
+        target.Children.Add(Heading("How long did recovery take?"));
+        target.Children.Add(Text($"{recovery.Completed.Count} completed sequences · {recovery.Unknown} without a confirmed outcome", secondary: true));
         if (recovery.Median is { } median && recovery.Longest is { } longest)
             target.Children.Add(Text($"Median {FormatDuration(median)} · Longest {FormatDuration(longest)}"));
         foreach (var family in recovery.Completed.GroupBy(match => (match.Kind, match.Outcome)))
@@ -374,7 +414,7 @@ public sealed partial class MainWindow
                 DrillTo(signature.IncidentKeys, "Matching details")));
         target.Children.Add(new Expander
         {
-            Header = "Common details",
+            Header = "Versions, error codes, and other shared details",
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch
