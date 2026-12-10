@@ -28,3 +28,5 @@ The tasks use the SDK selected by `global.json`. Set `EZLOG_DOTNET` to the full 
 For the native desktop smoke test, run `powershell.exe -NoProfile -File scripts/smoke-ui.ps1` after building in an interactive Windows session. Add `-Live` to smoke-test the normal read-only history view.
 
 See the [architecture](ARCHITECTURE.md), [project design](docs/superpowers/specs/2026-12-09-ezlog-design.md) and [dependency review](docs/dependencies.md) for project boundaries and source references.
+
+The next milestone covers one-click ChatGPT analysis and portable prompt exports. [ChatGPT analysis and export plan](docs/superpowers/plans/2026-12-10-chatgpt-diagnostic-analysis.md)
