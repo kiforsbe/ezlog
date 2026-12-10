@@ -63,6 +63,9 @@ if (page.Records.Any(record => !range.Contains(record.Timestamp)))
 if (!page.Records.SequenceEqual(page.Records.OrderByDescending(record => record.Timestamp)))
     throw new InvalidOperationException("History is not ordered newest first.");
 Console.WriteLine($"History smoke read {page.Records.Count} records across {page.Coverage.Count} source statuses.");
+var graphicsDrivers = await Task.Run(DisplayDriverInventory.Read);
+Equal(false, graphicsDrivers.Any(driver => string.IsNullOrWhiteSpace(driver.Device)), "Driver inventory reports named adapters");
+Console.WriteLine($"Current graphics inventory read {graphicsDrivers.Count} adapters.");
 
 using var stopLive = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 var interruptions = 0;

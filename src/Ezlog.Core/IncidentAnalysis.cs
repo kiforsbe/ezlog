@@ -1,0 +1,193 @@
+namespace Ezlog.Core;
+
+public enum CauseBasis
+{
+    Recorded,
+    Recurring,
+    Timing
+}
+
+public enum SymptomArea
+{
+    App,
+    Display,
+    Storage,
+    Network,
+    Power,
+    Memory
+}
+
+public sealed record CauseFinding(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, int AffectedCount,
+    IReadOnlyList<string> IncidentKeys, IReadOnlyList<string> ContextKeys);
+
+public static class IncidentAnalysis
+{
+    private static readonly TimeSpan PrecedingWindow = TimeSpan.FromMinutes(5);
+
+    public static IReadOnlyList<CauseFinding> Analyze(IReadOnlyList<Incident> incidents,
+        IReadOnlyList<Incident> selected, DateRange range)
+    {
+        var candidates = incidents.OrderBy(item => item.Timestamp).ToArray();
+        var signatures = candidates.Where(item => range.Contains(item.Timestamp) && FaultSignature(item) is not null)
+            .ToLookup(item => FaultSignature(item)!, StringComparer.OrdinalIgnoreCase);
+        var observations = new List<Observation>();
+        var start = 0;
+        foreach (var target in selected.OrderBy(item => item.Timestamp))
+        {
+            if (DirectReason(target) is { } recorded)
+                observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, []));
+
+            while (start < candidates.Length && target.Timestamp - candidates[start].Timestamp > PrecedingWindow)
+                start++;
+            if (IsReportReplay(target))
+                continue;
+            var before = start;
+            while (before < candidates.Length && candidates[before].Timestamp < target.Timestamp)
+                before++;
+            for (var index = before - 1; index >= start; index--)
+            {
+                var context = candidates[index];
+                if (context.Records.Any(EventCatalog.IsBootBoundary))
+                    break;
+                if (!IsReportReplay(context) && PrecedingClue(target, context) is { } clue &&
+                    !target.Records.Any(record => context.Records.Any(other => other.Key == record.Key)))
+                {
+                    observations.Add(new(clue.Title, CauseBasis.Timing,
+                        target.Category == Categories.Network ? SymptomArea.Network : AreaOf(context.Category),
+                        clue.Why, target.Key, [context.Key]));
+                }
+            }
+        }
+
+        return observations.GroupBy(item => (item.Title, item.Basis, item.Area, item.Explanation))
+            .Select(group => new CauseFinding(group.Key.Title, group.Key.Basis, group.Key.Area, group.Key.Explanation,
+                group.Select(item => item.TargetKey).Distinct().Count(),
+                group.Select(item => item.TargetKey).Concat(group.SelectMany(item => item.ContextKeys)).Distinct().ToArray(),
+                group.SelectMany(item => item.ContextKeys).Distinct().ToArray()))
+            .Concat(RecurringFaults(selected, signatures))
+            .OrderBy(item => item.Basis).ThenByDescending(item => item.AffectedCount)
+            .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    private static IEnumerable<CauseFinding> RecurringFaults(IReadOnlyList<Incident> selected, ILookup<string, Incident> signatures)
+    {
+        foreach (var group in selected.GroupBy(FaultSignature, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Key is null)
+                continue;
+            var matches = signatures[group.Key].Select(item => item.Key).ToArray();
+            if (matches.Length < 2)
+                continue;
+            var target = group.First();
+            var module = EventCatalog.Field(target.Records[0], "ModuleName");
+            yield return new($"Recurring fault in {module}", CauseBasis.Recurring, SymptomArea.App,
+                $"{target.EntityName ?? "The same app"} failed {matches.Length:N0} times in this module with the same exception code. The module identifies where the failure surfaced.",
+                group.Count(), matches, []);
+        }
+    }
+
+    private static (string Title, string Why)? DirectReason(Incident target)
+    {
+        if (target.Records.FirstOrDefault() is not { } primary)
+            return null;
+
+        var exception = EventCatalog.Field(primary, "ExceptionCode");
+        var reportCode = EventCatalog.Field(primary, "P2");
+        var reason = EventCatalog.Field(primary, "Reason", "FailureReason");
+        var storageStatus = EventCatalog.Field(primary, "Status", "StatusCode");
+        return target.Kind switch
+        {
+            "App crash" when IsCode(exception, "C0000005") =>
+                ("Invalid memory access", "Windows recorded exception 0xC0000005. Code in the process tried to read, write, or execute an address it could not access."),
+            "Graphics engine timeout" or "Graphics driver timeout" or "Graphics driver recovery" =>
+                ("Graphics work stopped responding",
+                    "Windows recorded a graphics timeout or recovery. A stalled workload, driver problem, or hardware issue can produce this symptom."),
+            "Store deployment failed" when IsCode(reportCode, "80073D02") =>
+                ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use."),
+            "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true =>
+                ("Required repair files were unavailable", "Windows servicing reported 0x800F0915 while trying to repair system components."),
+            "Disk operation retried" when IsCode(storageStatus, "C000009D") =>
+                ("The storage device was unreachable", "The disk event reported 0xC000009D. The controller could not reach the device. A disconnected device or interrupted storage path can produce this status."),
+            "Disk operation retried" when IsCode(storageStatus, "C00000B5") =>
+                ("The storage operation timed out", "The disk event reported 0xC00000B5. The request took longer than Windows allowed."),
+            "Wi-Fi disconnected" or "Wi-Fi connection failed" when reason is not null =>
+                ("Windows reported a Wi-Fi reason", $"The Wi-Fi log says: {reason}"),
+            "Stop error" or "Unexpected restart" when target.Records.Any(EventCatalog.IsBugcheckReport) ||
+                TargetHasStopCode(primary) =>
+                ("Windows stopped with a system error", "A stop code or crash report explains the restart mechanism. The code and any dump are the evidence for investigating the underlying fault."),
+            _ => null
+        };
+    }
+
+    private static bool TargetHasStopCode(EventRecord record) =>
+        EventCatalog.IsKernelRestart(record) && uint.TryParse(EventCatalog.Field(record, "BugcheckCode"), out var code) && code != 0;
+
+    private static (string Title, string Why)? PrecedingClue(Incident target, Incident context)
+    {
+        if (target.Kind is "App crash" or "App hang")
+        {
+            return context.Kind switch
+            {
+                "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" =>
+                    ("Possible graphics interruption", "A graphics timeout or recovery was recorded within five minutes before the app failed. This is most relevant if the app was drawing or rendering at the time."),
+                "Low virtual memory" =>
+                    ("Possible system memory pressure", "Windows reported low virtual memory within five minutes before the app failed. The memory event shows which processes were using the most committed memory."),
+                _ => null
+            };
+        }
+
+        if (target.Category == Categories.Storage && target.EntityKey is not null &&
+            StringComparer.OrdinalIgnoreCase.Equals(target.EntityKey, context.EntityKey) &&
+            context.Kind is "Disk unexpectedly removed" or "Storage reset")
+        {
+            return ("Possible interruption on the same storage device",
+                "Windows recorded a removal or reset for the same storage identity within five minutes before this event.");
+        }
+
+        if (context.Kind is "Wake details" or "Resumed from sleep" or "Standby ended")
+        {
+            return target.Kind switch
+            {
+                "Wi-Fi disconnected" or "Wi-Fi connection failed" => ("Possible reconnect after waking",
+                    "Windows woke or resumed within five minutes before the connection problem. The adapter may have been re-establishing its link."),
+                "Graphics engine timeout" or "Graphics driver timeout" or "Graphics driver recovery" =>
+                    ("Possible graphics resume problem",
+                        "Windows woke or resumed within five minutes before the graphics problem. This makes the display or graphics driver's wake behavior worth checking."),
+                _ => null
+            };
+        }
+        return null;
+    }
+
+    private static string? FaultSignature(Incident item)
+    {
+        if (item.Kind != "App crash" || item.EntityKey is null ||
+            item.Records.FirstOrDefault() is not { } primary ||
+            EventCatalog.Field(primary, "ModuleName") is not { } module ||
+            EventCatalog.Field(primary, "ExceptionCode") is not { } code)
+            return null;
+
+        return $"{item.EntityKey}|{EventCatalog.Field(primary, "AppVersion")}|{module}|{code}";
+    }
+
+    private static bool IsReportReplay(Incident item) =>
+        item.Records.Count > 1 && EventCatalog.IsApplicationReport(item.Records[0]);
+
+    private static SymptomArea? AreaOf(string category) => category switch
+    {
+        Categories.Apps => SymptomArea.App,
+        Categories.Display => SymptomArea.Display,
+        Categories.Storage => SymptomArea.Storage,
+        Categories.Network => SymptomArea.Network,
+        Categories.Power => SymptomArea.Power,
+        Categories.Memory => SymptomArea.Memory,
+        _ => null
+    };
+
+    private static bool IsCode(string? value, string hex) =>
+        string.Equals(value, hex, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(value, $"0x{hex}", StringComparison.OrdinalIgnoreCase);
+
+    private sealed record Observation(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, string TargetKey,
+        IReadOnlyList<string> ContextKeys);
+}

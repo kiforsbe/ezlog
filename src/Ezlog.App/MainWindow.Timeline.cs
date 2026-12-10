@@ -297,6 +297,11 @@ public sealed partial class MainWindow
             foreach (var fact in description.Details)
                 panel.Children.Add(Text(fact));
         }
+        if (incident.Category != Categories.Markers)
+        {
+            var selected = new[] { incident };
+            AddDiagnosis(panel, selected, incidents, IncidentAnalysis.Analyze(incidents, selected, detailRange));
+        }
         if (recurrence > 0 && incident.Category != Categories.Markers)
         {
             if (recurrence > 1)

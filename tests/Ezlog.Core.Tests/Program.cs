@@ -8,6 +8,7 @@ var checks = new (string Name, Action Run)[]
     ("Timeline bursts preserve consecutive, same-source events and exact members", TimelineBursts),
     ("Event previews identify the affected item and carry useful facts", EventPreviews),
     ("Statistics groups repeated events and retains exact nearby matches", GroupedStatistics),
+    ("Cause analysis ranks recorded reasons and retains evidence for timing clues", CauseAnalysis),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),
@@ -189,6 +190,38 @@ static void GroupedStatistics()
         "Two grouped crashes and two nearby recoveries retain all four pairs");
     Expect(group.Incidents.Select(item => item.Key).ToHashSet().SetEquals(incidents.Select(item => item.Key)),
         "Grouped analysis links to the exact events it describes");
+}
+
+static void CauseAnalysis()
+{
+    var crashTime = At(2, 10);
+    var crash = AppCrash(1, crashTime, "Photo Editor") with
+    {
+        Fields = Fields(("AppName", "Photo Editor"), ("ModuleName", "render.dll"), ("ExceptionCode", "c0000005"))
+    };
+    var recovery = Record("System", "Display", 4101, 2, crashTime.AddSeconds(-20));
+    var after = recovery with { RecordId = 3, Timestamp = crashTime.AddSeconds(5) };
+    var earlierCrash = crash with { RecordId = 4, Timestamp = crashTime.AddHours(-2) };
+    var unrelatedCrash = crash with { RecordId = 5, Timestamp = crashTime.AddHours(-3),
+        Fields = Fields(("AppName", "Another App"), ("ModuleName", "render.dll"), ("ExceptionCode", "c0000005")) };
+    var replayed = Report(6, crashTime.AddDays(-1), "LiveKernelEvent", ("ReportId", "b50a1cad-a27a-44b7-9bc4-5c452ec642c0"), ("P1", "141"));
+    var relog = replayed with { RecordId = 7, Timestamp = crashTime.AddSeconds(-8) };
+    var source = IncidentBuilder.Build([crash, recovery, after, earlierCrash, unrelatedCrash, replayed, relog]);
+    var selected = source.Single(item => item.Key == crash.Key);
+    var findings = IncidentAnalysis.Analyze(source, [selected], new DateRange(At(2), At(3)));
+    Expect(findings[0].Basis == CauseBasis.Recorded && findings[0].Title == "Invalid memory access", "A recorded exception ranks first");
+    var pattern = findings.Single(item => item.Basis == CauseBasis.Recurring);
+    Expect(pattern.IncidentKeys.ToHashSet().SetEquals([crash.Key, earlierCrash.Key]), "Match recurring faults by exact app and signature");
+    var timing = findings.Single(item => item.Basis == CauseBasis.Timing);
+    Expect(timing.IncidentKeys.ToHashSet().SetEquals([crash.Key, recovery.Key]),
+        "Only the preceding diagnostic contributes; later events and replayed reports do not establish sequence");
+    Expect(timing.AffectedCount == 1, "Count distinct selected incidents");
+
+    var restart = IncidentBuilder.Build([
+        Record("System", "Microsoft-Windows-Kernel-Power", 41, 8, At(2), ("BugcheckCode", "0"))
+    ]);
+    Expect(IncidentAnalysis.Analyze(restart, restart, new DateRange(At(2), At(3))).Count == 0,
+        "An unclean restart alone does not identify a power failure");
 }
 
 static void EvidenceKeys()

@@ -6,6 +6,8 @@ ezlog is a local WinUI 3 app for finding out what happened on your Windows PC. S
 
 **Statistics** breaks totals down by app, device or recorded outcome. Select a contributor to see when incidents happened, which other events occurred nearby and which recoveries Windows recorded. **Open in Timeline** carries the selection and date range back to the original incidents.
 
+Timeline details and Statistics identify symptoms from the available Windows records and rank possible causes by the strength of the evidence. Graphics investigations can also show the PC's currently installed display drivers. Timing clues and current hardware information are labeled so they can be interpreted in context.
+
 ## Build and run
 
 The local development preview targets Windows 11 25H2 x64 and later. Install the .NET 10 SDK version listed in `global.json`, then run from the repository root in PowerShell.

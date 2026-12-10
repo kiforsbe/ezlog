@@ -175,10 +175,16 @@ public sealed partial class MainWindow
         var available = loadedRange;
         try
         {
-            var result = await Task.Run(() => IncidentStatistics.Build(snapshot, activeRange, row.Category,
-                row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity), lifetime.Token);
+            var analysis = await Task.Run(() =>
+            {
+                var report = IncidentStatistics.Build(snapshot, activeRange, row.Category,
+                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity);
+                var keys = report.IncidentKeys.ToHashSet(StringComparer.Ordinal);
+                var selected = snapshot.Where(item => keys.Contains(item.Key)).ToArray();
+                return (Report: report, Selected: selected, Findings: IncidentAnalysis.Analyze(snapshot, selected, activeRange));
+            }, lifetime.Token);
             if (generation == statisticsGeneration && !lifetime.IsCancellationRequested)
-                RenderStatistics(row, result);
+                RenderStatistics(row, analysis.Report, analysis.Selected, snapshot, analysis.Findings);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -192,7 +198,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RenderStatistics(StatisticRow row, StatisticsReport result)
+    private void RenderStatistics(StatisticRow row, StatisticsReport result, IReadOnlyList<Incident> selected,
+        IReadOnlyList<Incident> snapshot, IReadOnlyList<CauseFinding> findings)
     {
         var sameSelection = renderedStatisticsSelection == row.Key;
         var scrollOffset = sameSelection ? StatisticsDetailScroll.VerticalOffset : 0;
@@ -220,6 +227,7 @@ public sealed partial class MainWindow
             OpenTimeline(new DrillFilter(title, row.Category, row.Key.EntityKey,
                 Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity))));
 
+        AddDiagnosis(target, selected, snapshot, findings);
         AddEventGroups(target, result);
         if (result.Buckets.Count > 0)
         {

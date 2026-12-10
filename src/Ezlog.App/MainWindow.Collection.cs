@@ -56,6 +56,7 @@ public sealed partial class MainWindow
         observationTimer.Start();
 
         source.CoverageChanged += Source_CoverageChanged;
+        _ = LoadDisplayDriversAsync();
         usbObservationStarted = DateTimeOffset.Now;
         _ = Task.Run(() => CaptureAsync(source.ObserveAsync, false));
         _ = Task.Run(() => CaptureAsync(new UsbDeviceObserver().ObserveAsync, true));

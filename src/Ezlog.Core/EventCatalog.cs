@@ -141,7 +141,7 @@ internal static partial class EventCatalog
     private static bool IsShutdownReport(EventRecord record) =>
         Equal(record.Channel, "System") && Equal(record.Provider, "EventLog") && record.Id == 6008 && record.Version == 0;
 
-    private static bool IsBugcheckReport(EventRecord record) =>
+    internal static bool IsBugcheckReport(EventRecord record) =>
         Equal(record.Channel, "System") && Equal(record.Provider, "Microsoft-Windows-WER-SystemErrorReporting") &&
         record.Id == 1001 && record.Version is 0 or 1;
 

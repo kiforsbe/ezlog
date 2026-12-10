@@ -128,8 +128,12 @@ try {
     $null = Wait-For 'the exception displayed outside the original record' {
         Find-Control 'Exception code: 0xC0000005' -Regex
     }
+    $null = Wait-For 'automatically detected symptoms in Timeline' { Find-Control 'Symptoms Windows recorded' }
+    $null = Wait-For 'the most-supported cause in Timeline' { Find-Control 'Invalid memory access' }
     Select-Control (Wait-For 'Statistics navigation on return' { Find-Control 'Statistics' })
     $null = Wait-For 'the retained synthesis selection' { Find-Control '^7 (events|crashes) across ' -Regex }
+    $null = Wait-For 'the recorded crash mechanism in Statistics' { Find-Control 'Invalid memory access' }
+    $null = Wait-For 'the recurring fault in Statistics' { Find-Control 'Recurring fault in render.dll' }
 
     Select-Control (Wait-For 'storage statistics' { Find-Control '^Storage warnings, 3 events' -Regex })
     $burst = Wait-For 'the three matching events grouped in Statistics' { Find-Control '3 events in 1 short burst' }
