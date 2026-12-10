@@ -89,6 +89,19 @@ try {
         return
     }
 
+    $expand = Wait-For 'the collapsed disk retry group' { Find-Control 'Expand 3 events: Disk operation retried' }
+    Select-Control $expand
+    $null = Wait-For 'the expanded disk retry group' { Find-Control 'Collapse 3 events: Disk operation retried' }
+    Select-Control (Wait-For 'an individual disk retry' {
+        Find-Control '^.+, Disk operation retried, Disk operation retried' -Regex
+    })
+    $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
+    Select-Control (Find-Control 'Collapse 3 events: Disk operation retried')
+    $null = Wait-For 'the disk retry group collapsed again' { Find-Control 'Expand 3 events: Disk operation retried' }
+    if (Find-Control '^.+, Disk operation retried, Disk operation retried' -Regex) {
+        throw 'Individual disk retries should be hidden when the group is collapsed.'
+    }
+
     $null = Wait-For 'a synthetic crash on Timeline' { Find-Control 'Photo Editor closed unexpectedly' }
     $picker = Wait-For 'the date range picker' { Find-Control 'Date range' }
     $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
@@ -108,7 +121,7 @@ try {
     Select-Control (Wait-For 'Statistics navigation on return' { Find-Control 'Statistics' })
     $null = Wait-For 'the retained synthesis selection' { Find-Control '^7 (events|crashes) across ' -Regex }
 
-    Write-Output 'Native UI smoke passed: timeline, date range, expandable statistics, synthesis and filtered drill-down.'
+    Write-Output 'Native UI smoke passed: Timeline event groups, date range, expandable statistics, synthesis and filtered drill-down.'
 }
 finally {
     $process.Refresh()

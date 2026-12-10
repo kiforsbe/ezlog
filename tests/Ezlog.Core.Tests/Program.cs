@@ -5,6 +5,7 @@ var checks = new (string Name, Action Run)[]
     ("Application reports require matching IDs and compatible outcomes", ApplicationReports),
     ("Windows problem reports explain known signatures and label unknown ones", ReportDescriptions),
     ("Repeated report entries group only with matching IDs and signatures", RepeatedReports),
+    ("Timeline bursts preserve consecutive, same-source events and exact members", TimelineBursts),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),
@@ -120,6 +121,38 @@ static void RepeatedReports()
 
 static EventRecord Report(long recordId, DateTimeOffset time, string type, params (string, string)[] signature) =>
     Record("Application", "Windows Error Reporting", 1001, recordId, time, [("EventName", type), ..signature]);
+
+static void TimelineBursts()
+{
+    Incident Hit(string id, DateTimeOffset time, string? entity, string kind = "Disk operation retried",
+        string provider = "disk") =>
+        new(id, time, Categories.Storage, kind, kind, entity, entity, "Windows retried a disk operation.",
+            [Record("System", provider, 153, 1, time)]);
+
+    var midnight = At(3);
+    var scope = new[]
+    {
+        Hit("a", midnight.AddMinutes(6), "disk:0"),
+        Hit("b", midnight.AddMinutes(5), "disk:0"),
+        Hit("c", midnight.AddMinutes(5).AddSeconds(-30), "disk:1"),
+        Hit("d", midnight.AddMinutes(5).AddSeconds(-35), "disk:0"),
+        Hit("e", midnight.AddMinutes(3), "disk:0"),
+        Hit("f", midnight.AddMinutes(2).AddSeconds(30), "disk:0", "Storage reset"),
+        Hit("g", midnight.AddMinutes(2), "disk:0", provider: "storport"),
+        Hit("h", midnight.AddMinutes(1).AddSeconds(30), "disk:0"),
+        Hit("i", midnight.AddSeconds(20), null),
+        Hit("j", midnight.AddSeconds(10), null),
+        Hit("k", midnight.AddSeconds(-10), null)
+    };
+    var groups = TimelineBurst.Group(scope, TimeZoneInfo.Utc);
+    Expect(groups.Select(group => group.Incidents.Count).SequenceEqual([2, 1, 1, 1, 1, 1, 1, 2, 1]),
+        "Group only adjacent matches within a minute, a day, a source and an entity");
+    Expect(groups.SelectMany(group => group.Incidents).SequenceEqual(scope), "Every exact incident stays selectable in order");
+    var prepend = Hit("new", midnight.AddMinutes(6).AddSeconds(15), "disk:0");
+    var updated = TimelineBurst.Group([prepend, ..scope], TimeZoneInfo.Utc);
+    Expect(updated[0].Key == groups[0].Key && updated[0].Incidents.Count == 3,
+        "Receiving a newer adjacent event keeps the expansion key");
+}
 
 static void EvidenceKeys()
 {

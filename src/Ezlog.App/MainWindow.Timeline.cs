@@ -17,6 +17,7 @@ public sealed partial class MainWindow
     private string? shownDetailFingerprint;
     private bool updatingTimeline;
     private readonly HashSet<string> expandedRecords = new(StringComparer.Ordinal);
+    private readonly HashSet<string> expandedBursts = new(StringComparer.Ordinal);
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
@@ -128,21 +129,36 @@ public sealed partial class MainWindow
 
     private void RefreshTimeline()
     {
-        var results = TimelineResults().ToList();
+        var results = TimelineResults().ToArray();
+        var bursts = TimelineBurst.Group(results, TimeZoneInfo.Local);
         var selectedKey = pendingTimelineKey ?? (TimelineList.SelectedItem as TimelineRow)?.Incident.Key;
         var focusResult = pendingTimelineKey is not null;
         pendingTimelineKey = null;
         if (selectedKey is { } focusKey)
         {
-            var selectedIndex = results.FindIndex(incident => incident.Key == focusKey);
-            if (focusResult && selectedIndex >= rowLimit)
-                rowLimit = selectedIndex + 1;
+            for (var index = 0; index < bursts.Count; index++)
+            {
+                var burst = bursts[index];
+                if (!burst.Incidents.Any(incident => incident.Key == focusKey))
+                    continue;
+
+                rowLimit = Math.Max(rowLimit, index + 1);
+                if (burst.Incidents[0].Key != focusKey)
+                    expandedBursts.Add(burst.Key);
+                break;
+            }
         }
 
-        var page = results.Take(rowLimit).ToArray();
+        var page = new List<(Incident Incident, TimelineBurst? Burst, bool Child)>();
+        foreach (var burst in bursts.Take(rowLimit))
+        {
+            page.Add((burst.Incidents[0], burst.Incidents.Count > 1 ? burst : null, false));
+            if (burst.Incidents.Count > 1 && expandedBursts.Contains(burst.Key))
+                page.AddRange(burst.Incidents.Skip(1).Select(incident => (incident, (TimelineBurst?)null, true)));
+        }
         var relevantCounts = results.GroupBy(incident => (incident.Kind, incident.EntityKey))
             .ToDictionary(group => group.Key, group => group.Count());
-        var keys = page.Select(incident => incident.Key).ToHashSet(StringComparer.Ordinal);
+        var keys = page.Select(row => row.Incident.Key).ToHashSet(StringComparer.Ordinal);
         updatingTimeline = true;
         try
         {
@@ -153,9 +169,9 @@ public sealed partial class MainWindow
             }
 
             DateTime? day = null;
-            for (var index = 0; index < page.Length; index++)
+            for (var index = 0; index < page.Count; index++)
             {
-                var incident = page[index];
+                var (incident, burst, child) = page[index];
                 var date = incident.Timestamp.LocalDateTime.Date;
                 var showDay = day != date;
                 day = date;
@@ -171,7 +187,7 @@ public sealed partial class MainWindow
                         break;
                     }
                     if (existing < 0)
-                        timelineRows.Insert(index, new TimelineRow(incident, DayLabel(incident.Timestamp), showDay, count));
+                        timelineRows.Insert(index, new TimelineRow(incident, DayLabel(incident.Timestamp)));
                     else
                     {
                         var prior = timelineRows[existing];
@@ -179,7 +195,8 @@ public sealed partial class MainWindow
                         timelineRows.Insert(index, prior);
                     }
                 }
-                timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, count);
+                timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, count, burst, child,
+                    burst is not null && expandedBursts.Contains(burst.Key));
             }
 
             if (selectedKey is not null && timelineRows.FirstOrDefault(row => row.Incident.Key == selectedKey) is { } selected)
@@ -195,13 +212,30 @@ public sealed partial class MainWindow
             updatingTimeline = false;
         }
 
-        TimelineCount.Text = results.Count == 0 ? (reading ? "Loading events…" : "No recorded events in this view")
-            : $"{results.Count:N0} {(results.Count == 1 ? "event" : "events")}";
-        LoadOlderButton.Visibility = results.Count > rowLimit ? Visibility.Visible : Visibility.Collapsed;
+        TimelineCount.Text = results.Length == 0 ? (reading ? "Loading events…" : "No recorded events in this view")
+            : $"{results.Length:N0} {(results.Length == 1 ? "event" : "events")}";
+        LoadOlderButton.Visibility = bursts.Count > rowLimit ? Visibility.Visible : Visibility.Collapsed;
         if (TimelineList.SelectedItem is TimelineRow active)
             ShowTimelineDetail(active.Incident);
         else
             ShowTimelinePlaceholder();
+    }
+
+    private void TimelineBurst_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TimelineRow { Burst: { } burst } })
+            return;
+
+        if (!expandedBursts.Add(burst.Key))
+        {
+            expandedBursts.Remove(burst.Key);
+            if (TimelineList.SelectedItem is TimelineRow selected &&
+                burst.Incidents.Any(incident => incident.Key == selected.Incident.Key))
+            {
+                pendingTimelineKey = burst.Incidents[0].Key;
+            }
+        }
+        RefreshTimeline();
     }
 
     private void TimelineList_ItemClick(object sender, ItemClickEventArgs e)
@@ -436,31 +470,44 @@ public sealed partial class MainWindow
 
 public sealed class TimelineRow : INotifyPropertyChanged
 {
-    internal TimelineRow(Incident incident, string day, bool showDay, int recurrence)
+    internal TimelineRow(Incident incident, string day)
     {
         Incident = incident;
-        Subtitle = FormatSubtitle(incident, recurrence);
         Day = day;
-        DayVisibility = showDay ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public Incident Incident { get; private set; }
     public string Day { get; private set; }
     public Visibility DayVisibility { get; private set; }
-    public string Time => Incident.Timestamp.ToLocalTime().ToString("t");
+    internal TimelineBurst? Burst { get; private set; }
+    public Visibility BurstVisibility => Burst is null ? Visibility.Collapsed : Visibility.Visible;
+    public string Chevron => expanded ? "\uE70D" : "\uE76C";
+    public string DisclosureName => $"{(expanded ? "Collapse" : "Expand")} {Burst?.Incidents.Count:N0} events: {Title}";
+    public Thickness ContentMargin { get; private set; }
+    public string Time => Incident.Timestamp.ToLocalTime().ToString(isChild ? "HH:mm:ss" : "t");
     public string Glyph => MainWindow.TopicGlyph(Incident.Category);
     public string Title => Incident.Title;
-    public string Subtitle { get; private set; }
+    public string Subtitle { get; private set; } = "";
     public string AccessibleName => $"{Day} {Time}, {Title}, {Subtitle}";
     public event PropertyChangedEventHandler? PropertyChanged;
+    private bool expanded;
+    private bool isChild;
 
-    internal void Update(Incident incident, string day, bool showDay, int recurrence)
+    internal void Update(Incident incident, string day, bool showDay, int recurrence, TimelineBurst? burst,
+        bool child, bool burstExpanded)
     {
         var oldAccessibleName = AccessibleName;
         var oldTitle = Title;
+        var oldTime = Time;
+        var oldBurstVisibility = BurstVisibility;
+        var oldDisclosureName = DisclosureName;
         Incident = incident;
+        Burst = burst;
+        isChild = child;
         if (oldTitle != Title)
             Changed(nameof(Title));
+        if (oldTime != Time)
+            Changed(nameof(Time));
         if (Day != day)
         {
             Day = day;
@@ -472,7 +519,24 @@ public sealed class TimelineRow : INotifyPropertyChanged
             DayVisibility = visibility;
             Changed(nameof(DayVisibility));
         }
-        var subtitle = FormatSubtitle(incident, recurrence);
+        var indent = new Thickness(child ? 23 : 0, 0, 0, 0);
+        if (ContentMargin != indent)
+        {
+            ContentMargin = indent;
+            Changed(nameof(ContentMargin));
+        }
+        if (expanded != burstExpanded)
+        {
+            expanded = burstExpanded;
+            Changed(nameof(Chevron));
+        }
+        if (oldBurstVisibility != BurstVisibility)
+            Changed(nameof(BurstVisibility));
+        if (oldDisclosureName != DisclosureName)
+            Changed(nameof(DisclosureName));
+        var subtitle = burst is null
+            ? FormatSubtitle(incident, recurrence)
+            : FormatBurst(burst);
         if (Subtitle != subtitle)
         {
             Subtitle = subtitle;
@@ -480,6 +544,14 @@ public sealed class TimelineRow : INotifyPropertyChanged
         }
         if (AccessibleName != oldAccessibleName)
             Changed(nameof(AccessibleName));
+    }
+
+    private static string FormatBurst(TimelineBurst burst)
+    {
+        var first = burst.Incidents[^1].Timestamp.ToLocalTime();
+        var last = burst.Incidents[0].Timestamp.ToLocalTime();
+        var label = $"{burst.Incidents.Count:N0} events in a row";
+        return first == last ? label : $"{label} · {first:HH:mm:ss}–{last:HH:mm:ss}";
     }
 
     private static string FormatSubtitle(Incident incident, int recurrence) =>

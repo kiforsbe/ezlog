@@ -2,7 +2,7 @@
 
 ezlog is a local WinUI 3 app for finding out what happened on your Windows PC. Start with the time you noticed something, then look for app crashes, USB changes, drive problems, network interruptions, restarts or updates.
 
-**Timeline** groups Windows records into readable incidents. Each entry keeps the original evidence available and offers a preview before copying a redacted summary. USB monitoring begins when ezlog opens. Earlier device activity depends on the records Windows retained.
+**Timeline** groups Windows records into readable incidents. Consecutive matching events up to a minute apart share an expandable row, with each event's details still available. Each entry keeps the original evidence available and offers a preview before copying a redacted summary. USB monitoring begins when ezlog opens. Earlier device activity depends on the records Windows retained.
 
 **Statistics** breaks totals down by app, device or recorded outcome. Select a contributor to see when incidents happened, which other events occurred nearby and which recoveries Windows recorded. **Open in Timeline** carries the selection and date range back to the original incidents.
 

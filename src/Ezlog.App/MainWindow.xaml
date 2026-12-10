@@ -93,18 +93,20 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:TimelineRow">
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="{x:Bind Day}" Visibility="{x:Bind DayVisibility, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind Day, Mode=OneWay}" Visibility="{x:Bind DayVisibility, Mode=OneWay}"
                                         Style="{StaticResource BodyStrongTextBlockStyle}" Margin="12,11,0,1"
                                         AutomationProperties.HeadingLevel="Level3" />
                                     <Grid Padding="12,10" ColumnSpacing="12" MinHeight="56"
+                                        Margin="{x:Bind ContentMargin, Mode=OneWay}"
                                         BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
                                         AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="58" />
                                             <ColumnDefinition Width="30" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{x:Bind Time}" VerticalAlignment="Center"
+                                        <TextBlock Text="{x:Bind Time, Mode=OneWay}" VerticalAlignment="Center"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="17" VerticalAlignment="Center"
                                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -114,6 +116,12 @@
                                             <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
+                                        <Button Grid.Column="3" Click="TimelineBurst_Click"
+                                            Visibility="{x:Bind BurstVisibility, Mode=OneWay}"
+                                            AutomationProperties.Name="{x:Bind DisclosureName, Mode=OneWay}"
+                                            Padding="8,5" VerticalAlignment="Center" Background="Transparent" BorderBrush="Transparent">
+                                            <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="11" />
+                                        </Button>
                                     </Grid>
                                 </StackPanel>
                             </DataTemplate>
