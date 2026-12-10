@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(EzlogWindowsTargetFramework)</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.26100.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Ezlog.Core/Ezlog.Core.csproj" />
+    <PackageReference Include="System.Diagnostics.EventLog" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,106 @@
+using Ezlog.Core;
+using Ezlog.Windows;
+
+var usb = new UsbInterfaceState();
+var officeHeadset = new UsbDeviceIdentity("container-a", "USB headset", true);
+var secondHeadset = new UsbDeviceIdentity("container-b", "USB headset", true);
+var expiredDevice = new UsbDeviceIdentity("link-only", "Unknown USB device", false);
+
+usb.Seed("one", officeHeadset);
+Equal(null, usb.Apply("one", true, officeHeadset), "Existing interface is not a new arrival");
+Equal(null, usb.Apply("two", true, officeHeadset), "Additional composite interface is not a new device");
+Equal(secondHeadset, usb.Apply("three", true, secondHeadset), "Separate physical device has its own identity");
+Equal(null, usb.Apply("one", false, expiredDevice), "Partial composite removal is not a device departure");
+Equal(officeHeadset, usb.Apply("two", false, expiredDevice), "Final removal retains the cached name");
+Equal(officeHeadset, usb.Apply("two", true, officeHeadset), "Reconnect counts again");
+Equal(expiredDevice, usb.Apply("other", false, expiredDevice), "Unknown removal is still an observation");
+
+const string payload = """
+    <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+      <System>
+        <TimeCreated SystemTime="2026-12-09T14:32:00.1234567Z"/>
+        <Level>2</Level>
+      </System>
+      <EventData>
+        <Data Name="AppName">Photo Editor.exe</Data>
+        <Data>second positional field</Data>
+      </EventData>
+      <UserData><Trace xmlns="urn:example"><Status>failed</Status></Trace></UserData>
+    </Event>
+    """;
+var fields = WindowsEventProjection.Decode(payload);
+Equal("Photo Editor.exe", fields.Fields["AppName"], "Named payload");
+Equal("second positional field", fields.Fields["param2"], "Positional payload retains its ordinal");
+Equal("failed", fields.Fields["Status"], "UserData payload");
+Equal("2", fields.Fields["WindowsLevel"], "Evidence retains the raw Windows level");
+Equal(DateTimeOffset.Parse("2026-12-09T14:32:00.1234567Z"), fields.Timestamp, "Native timestamp preserves UTC ticks");
+
+var productCode = new Guid("12345678-9abc-4def-8123-456789abcdef");
+var productBytes = Convert.ToHexString(System.Text.Encoding.ASCII.GetBytes(productCode.ToString("B")));
+var msiXml = $"""
+    <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+      <System>
+        <Provider Name="MsiInstaller"/><EventID Qualifiers="0">1033</EventID>
+        <Version>0</Version><Execution ProcessID="4242"/><Channel>Application</Channel>
+      </System>
+      <EventData><Data>Example App</Data><Binary>{productBytes}0000</Binary></EventData>
+    </Event>
+    """;
+var msi = WindowsEventProjection.Decode(msiXml);
+Equal(productCode.ToString("D"), msi.Fields["MsiProductCode"], "MSI product identity from a valid classic prefix");
+Equal("4242", msi.Fields["ExecutionProcessId"], "MSI process identity");
+var unrelated = WindowsEventProjection.Decode(msiXml.Replace("MsiInstaller", "Other installer", StringComparison.Ordinal));
+Equal(false, unrelated.Fields.ContainsKey("MsiProductCode"), "An unrelated event must not get an MSI identity");
+
+var source = new WindowsEventSource();
+var end = DateTimeOffset.UtcNow;
+var range = new DateRange(end.AddDays(-7), end);
+var page = await source.ReadAsync(range, CancellationToken.None);
+if (!page.Coverage.Any(source => source.Channel == "Application" && source.Limitation?.Contains("could not", StringComparison.OrdinalIgnoreCase) != true))
+    throw new InvalidOperationException("Application log was not queryable.");
+if (page.Records.Any(record => !range.Contains(record.Timestamp)))
+    throw new InvalidOperationException("History contains a timestamp outside the requested range.");
+if (!page.Records.SequenceEqual(page.Records.OrderByDescending(record => record.Timestamp)))
+    throw new InvalidOperationException("History is not ordered newest first.");
+Console.WriteLine($"History smoke read {page.Records.Count} records across {page.Coverage.Count} source statuses.");
+
+using var stopLive = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+var interruptions = 0;
+source.CoverageChanged += _ => Interlocked.Increment(ref interruptions);
+var observation = Task.Run(async () =>
+{
+    try
+    {
+        await foreach (var _ in source.ObserveAsync(stopLive.Token))
+            stopLive.Token.ThrowIfCancellationRequested();
+    }
+    catch (OperationCanceledException) when (stopLive.IsCancellationRequested)
+    {
+    }
+});
+await source.LiveReady.WaitAsync(stopLive.Token);
+await stopLive.CancelAsync();
+await observation;
+Equal(0, interruptions, "Initial unavailable channels do not count as an interrupted subscription");
+Console.WriteLine("Windows Event Log subscriptions started and released on cancellation.");
+
+using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+try
+{
+    await foreach (var _ in new UsbDeviceObserver().ObserveAsync(stop.Token))
+    {
+        stop.Token.ThrowIfCancellationRequested();
+    }
+}
+catch (OperationCanceledException) when (stop.IsCancellationRequested)
+{
+    Console.WriteLine("USB subscription registered and released on cancellation.");
+}
+
+Console.WriteLine("Windows source checks passed.");
+
+static void Equal<T>(T expected, T actual, string label)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        throw new InvalidOperationException($"{label}: expected {expected}, got {actual}");
+}

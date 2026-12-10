@@ -1,11 +1,22 @@
 # ezlog
 
-ezlog is a proposed WinUI 3 app for finding out what happened on your Windows PC. Start with the time you noticed something, then look for app crashes, USB changes, drive problems, network interruptions, restarts or updates.
+ezlog is a local WinUI 3 app for finding out what happened on your Windows PC. Start with the time you noticed something, then look for app crashes, USB changes, drive problems, network interruptions, restarts or updates.
 
-The proposed timeline groups related Windows records into readable entries. Each entry keeps the original evidence available, and you can preview a redacted summary before copying it to share. USB monitoring would begin when ezlog opens. Earlier device activity depends on the records Windows retained.
+**Timeline** groups Windows records into readable incidents. Each entry keeps the original evidence available and offers a preview before copying a redacted summary. USB monitoring begins when ezlog opens. Earlier device activity depends on the records Windows retained.
 
-The first preview targets Windows 11 25H2 x64 and later. The first milestone will test whether a person can find an app crash from its approximate time and identify a USB device immediately after hearing the connection sound.
+**Statistics** breaks totals down by app, device or recorded outcome. Select a contributor to see when incidents happened, which other events occurred nearby and which recoveries Windows recorded. **Open in Timeline** carries the selection and date range back to the original incidents.
 
-[Read the project proposal](docs/superpowers/specs/2026-12-09-ezlog-design.md) for event sources, ProcSight’s WinUI 3 patterns, and the validation plan.
+## Build and run
 
-**Status** · Proposal for review
+The local development preview targets Windows 11 25H2 x64 and later. Install the .NET 10 SDK version listed in `global.json`, then run from the repository root in PowerShell.
+
+```powershell
+./scripts/verify.ps1
+dotnet run --project src/Ezlog.App -c Release --no-build
+```
+
+Add `-- --demo` to the launch command to explore the interface with fictional events. The demo reads no local Windows logs. Use `./scripts/verify.ps1 -CheckPackages` when reviewing packages.
+
+For the native desktop smoke test, run `powershell.exe -NoProfile -File scripts/smoke-ui.ps1` after building in an interactive Windows session. Add `-Live` to smoke-test the normal read-only history view.
+
+See the [architecture](ARCHITECTURE.md), [project design](docs/superpowers/specs/2026-12-09-ezlog-design.md) and [dependency review](docs/dependencies.md) for project boundaries and source references.

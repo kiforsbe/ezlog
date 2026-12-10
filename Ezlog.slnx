@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Ezlog.App/Ezlog.App.csproj" />
+    <Project Path="src/Ezlog.Core/Ezlog.Core.csproj" />
+    <Project Path="src/Ezlog.Windows/Ezlog.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ezlog.Core.Tests/Ezlog.Core.Tests.csproj" />
+    <Project Path="tests/Ezlog.Windows.Tests/Ezlog.Windows.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,203 @@
+<Window
+    x:Class="Ezlog.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Ezlog.App"
+    Title="ezlog">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <NavigationView x:Name="Navigation" PaneDisplayMode="Top" IsSettingsVisible="False"
+        IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
+        SelectionChanged="Navigation_SelectionChanged">
+        <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="TimelineNavigation" Content="Timeline">
+                <NavigationViewItem.Icon><SymbolIcon Symbol="Clock" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem x:Name="StatisticsNavigation" Content="Statistics">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.MenuItems>
+        <Grid x:Name="Workspace" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            Loaded="Workspace_Loaded" SizeChanged="Workspace_SizeChanged">
+            <Grid.Resources>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                </Style>
+            </Grid.Resources>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Margin="24,16,24,12" Spacing="8">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="PageHeading" Text="Timeline" Style="{StaticResource TitleTextBlockStyle}"
+                        AutomationProperties.HeadingLevel="Level1" />
+                    <Button x:Name="MarkButton" Grid.Column="1" Click="MarkButton_Click"
+                        VerticalAlignment="Center" ToolTipService.ToolTip="Add a local marker at the current time">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8D0;" FontSize="16" />
+                            <TextBlock Text="Mark this moment" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="SearchBox" PlaceholderText="Search apps, devices or events"
+                        AutomationProperties.Name="Search events" TextChanged="SearchBox_TextChanged" />
+                    <ComboBox x:Name="RangeBox" Grid.Column="1" AutomationProperties.Name="Date range"
+                        SelectionChanged="RangeBox_SelectionChanged">
+                        <ComboBoxItem Content="Last 15 minutes" />
+                        <ComboBoxItem Content="Last 24 hours" />
+                        <ComboBoxItem Content="Last 7 days" />
+                        <ComboBoxItem Content="Custom range…" />
+                    </ComboBox>
+                    <ComboBox x:Name="TopicBox" Grid.Column="2" AutomationProperties.Name="Event topic"
+                        SelectionChanged="TopicBox_SelectionChanged" />
+                </Grid>
+                <HyperlinkButton x:Name="CustomRangeText" Visibility="Collapsed"
+                    Click="EditRange_Click" AutomationProperties.Name="Edit the custom date range" />
+                <Button x:Name="FilterChip" Visibility="Collapsed" Click="ClearFilter_Click"
+                    HorizontalAlignment="Left" ToolTipService.ToolTip="Clear the Timeline drill-down filter" />
+            </StackPanel>
+            <Grid x:Name="TimelinePage" Grid.Row="1" Margin="24,0,24,0" ColumnSpacing="16" RowSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="TimelineListColumn" Width="3*" />
+                    <ColumnDefinition x:Name="TimelineDetailsColumn" Width="2*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="TimelineListArea" Height="*" />
+                    <RowDefinition x:Name="TimelineDetailsArea" Height="0" />
+                </Grid.RowDefinitions>
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="TimelineCount" Style="{StaticResource SubtitleTextBlockStyle}"
+                        AutomationProperties.LiveSetting="Polite" />
+                    <ListView x:Name="TimelineList" Grid.Row="1" IsItemClickEnabled="True"
+                        ItemClick="TimelineList_ItemClick" SelectionChanged="TimelineList_SelectionChanged"
+                        AutomationProperties.Name="Event timeline">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:TimelineRow">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="{x:Bind Day}" Visibility="{x:Bind DayVisibility, Mode=OneWay}"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" Margin="12,11,0,1"
+                                        AutomationProperties.HeadingLevel="Level3" />
+                                    <Grid Padding="12,10" ColumnSpacing="12" MinHeight="56"
+                                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                                        AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="58" />
+                                            <ColumnDefinition Width="30" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind Time}" VerticalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="17" VerticalAlignment="Center"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <StackPanel Grid.Column="2" Spacing="2">
+                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <Button x:Name="LoadOlderButton" Grid.Row="2" Content="Show older results" Click="LoadOlder_Click"
+                        Visibility="Collapsed" HorizontalAlignment="Left" />
+                </Grid>
+                <Border x:Name="TimelineDetailBorder" Grid.Column="1"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+                    <ScrollViewer x:Name="TimelineDetailScroll" Padding="16,0,1,16">
+                        <StackPanel x:Name="TimelineDetail" Spacing="12" />
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+            <Grid x:Name="StatisticsPage" Grid.Row="1" Margin="24,0,24,0" ColumnSpacing="16" RowSpacing="12"
+                Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="StatisticsListColumn" Width="2*" />
+                    <ColumnDefinition x:Name="StatisticsDetailsColumn" Width="3*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="StatisticsListArea" Height="*" />
+                    <RowDefinition x:Name="StatisticsDetailsArea" Height="0" />
+                </Grid.RowDefinitions>
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Events by type" Style="{StaticResource SubtitleTextBlockStyle}"
+                        AutomationProperties.HeadingLevel="Level2" />
+                    <ListView x:Name="StatisticsList" Grid.Row="1" AutomationProperties.Name="Categories and contributors"
+                        SelectionChanged="StatisticsList_SelectionChanged">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:StatisticRow">
+                                <Grid Padding="5,8,12,8" ColumnSpacing="8" MinHeight="52"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                                    AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="35" />
+                                        <ColumnDefinition Width="22" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Tag="{x:Bind DisclosureTag}" Click="Disclosure_Click" Visibility="{x:Bind DisclosureVisibility}"
+                                        AutomationProperties.Name="{x:Bind DisclosureName, Mode=OneWay}" Padding="8,5" VerticalAlignment="Center"
+                                        Background="Transparent" BorderBrush="Transparent">
+                                        <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="11" />
+                                    </Button>
+                                    <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="15" VerticalAlignment="Center"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis"
+                                            FontWeight="{x:Bind Weight}" />
+                                        <TextBlock Text="{x:Bind Preview, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                            Visibility="{x:Bind PreviewVisibility, Mode=OneWay}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="3" Text="{x:Bind CountText, Mode=OneWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+                <Border x:Name="StatisticsDetailBorder" Grid.Column="1"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+                    <ScrollViewer x:Name="StatisticsDetailScroll" Padding="16,0,1,16">
+                        <StackPanel x:Name="StatisticsDetail" Spacing="12" />
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+            <Grid Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="CoverageButton" Content="Source coverage" Click="CoverageButton_Click"
+                    VerticalAlignment="Center" Padding="8,4" />
+                <TextBlock x:Name="StatusLine" Grid.Column="1" VerticalAlignment="Center"
+                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    AutomationProperties.LiveSetting="Polite" />
+            </Grid>
+        </Grid>
+    </NavigationView>
+</Window>

@@ -1,0 +1,464 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using Ezlog.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using global::Windows.ApplicationModel.DataTransfer;
+
+namespace Ezlog.App;
+
+public sealed partial class MainWindow
+{
+    private const int PageSize = 250;
+    private int rowLimit = PageSize;
+    private string? pendingTimelineKey;
+    private string? shownDetailKey;
+    private string? shownDetailFingerprint;
+    private bool updatingTimeline;
+    private readonly HashSet<string> expandedRecords = new(StringComparer.Ordinal);
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!ready || syncingControls)
+            return;
+
+        searchTimer?.Stop();
+        searchTimer?.Start();
+    }
+
+    private void TopicBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ready && !syncingControls)
+            ResetTimelinePage();
+    }
+
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        drill = null;
+        ApplyDashboardFilter();
+        ResetTimelinePage();
+    }
+
+    private void ApplyDashboardFilter()
+    {
+        FilterChip.Content = drill is { } current ? $"{current.Label} ×" : null;
+        if (!showingStatistics && drill?.Interval is { } interval)
+        {
+            CustomRangeText.Visibility = Visibility.Visible;
+            CustomRangeText.Content = $"{LocalStamp(interval.Start)} – {LocalStamp(interval.End)}";
+            CustomRangeText.IsEnabled = false;
+        }
+        else
+        {
+            CustomRangeText.Visibility = acceptedRangeIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+            CustomRangeText.Content = $"{LocalStamp(range.Start)} – {LocalStamp(range.End)}";
+            CustomRangeText.IsEnabled = true;
+        }
+        FilterChip.Visibility = showingStatistics || drill is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ResetTimelineControls()
+    {
+        syncingControls = true;
+        TopicBox.SelectedIndex = 0;
+        SearchBox.Text = "";
+        syncingControls = false;
+        searchTimer?.Stop();
+        rowLimit = PageSize;
+    }
+
+    private void ResetTimelinePage()
+    {
+        rowLimit = PageSize;
+        if (!showingStatistics)
+            RefreshTimeline();
+    }
+
+    private void LoadOlder_Click(object sender, RoutedEventArgs e)
+    {
+        rowLimit += PageSize;
+        RefreshTimeline();
+    }
+
+    private void OpenTimeline(DrillFilter filter, string? select = null)
+    {
+        ResetTimelineControls();
+        drill = filter;
+        pendingTimelineKey = select;
+        if (showingStatistics)
+            Navigation.SelectedItem = TimelineNavigation;
+        else
+        {
+            ApplyDashboardFilter();
+            RefreshTimeline();
+        }
+    }
+
+    private IEnumerable<Incident> TimelineResults()
+    {
+        var date = drill?.Interval ?? range;
+        var category = drill?.Category ?? (TopicBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        var search = SearchBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var incident in incidents)
+        {
+            if (!date.Contains(incident.Timestamp)
+                || (category is not null && incident.Category != category)
+                || (drill?.EntityKey is { } entity && !StringComparer.OrdinalIgnoreCase.Equals(incident.EntityKey, entity))
+                || (drill?.Keys is { } keys && !keys.Contains(incident.Key))
+                || (drill?.Kind is { } kind && incident.Kind != kind)
+                || (drill?.UnknownEntity == true && incident.EntityKey is not null)
+                || search.Any(query => !MatchesSearch(incident, query)))
+            {
+                continue;
+            }
+
+            yield return incident;
+        }
+    }
+
+    private static bool MatchesSearch(Incident incident, string query) =>
+        incident.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || incident.Kind.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || incident.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || incident.EntityName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
+        || incident.Records.Any(record => record.Id.ToString() == query
+            || record.Provider.Contains(query, StringComparison.OrdinalIgnoreCase));
+
+    private void RefreshTimeline()
+    {
+        var results = TimelineResults().ToList();
+        var selectedKey = pendingTimelineKey ?? (TimelineList.SelectedItem as TimelineRow)?.Incident.Key;
+        var focusResult = pendingTimelineKey is not null;
+        pendingTimelineKey = null;
+        if (selectedKey is { } focusKey)
+        {
+            var selectedIndex = results.FindIndex(incident => incident.Key == focusKey);
+            if (focusResult && selectedIndex >= rowLimit)
+                rowLimit = selectedIndex + 1;
+        }
+
+        var page = results.Take(rowLimit).ToArray();
+        var relevantCounts = results.GroupBy(incident => (incident.Kind, incident.EntityKey))
+            .ToDictionary(group => group.Key, group => group.Count());
+        var keys = page.Select(incident => incident.Key).ToHashSet(StringComparer.Ordinal);
+        updatingTimeline = true;
+        try
+        {
+            for (var index = timelineRows.Count - 1; index >= 0; index--)
+            {
+                if (!keys.Contains(timelineRows[index].Incident.Key))
+                    timelineRows.RemoveAt(index);
+            }
+
+            DateTime? day = null;
+            for (var index = 0; index < page.Length; index++)
+            {
+                var incident = page[index];
+                var date = incident.Timestamp.LocalDateTime.Date;
+                var showDay = day != date;
+                day = date;
+                var count = relevantCounts[(incident.Kind, incident.EntityKey)];
+                if (index >= timelineRows.Count || timelineRows[index].Incident.Key != incident.Key)
+                {
+                    var existing = -1;
+                    for (var later = index + 1; later < timelineRows.Count; later++)
+                    {
+                        if (timelineRows[later].Incident.Key != incident.Key)
+                            continue;
+                        existing = later;
+                        break;
+                    }
+                    if (existing < 0)
+                        timelineRows.Insert(index, new TimelineRow(incident, DayLabel(incident.Timestamp), showDay, count));
+                    else
+                    {
+                        var prior = timelineRows[existing];
+                        timelineRows.RemoveAt(existing);
+                        timelineRows.Insert(index, prior);
+                    }
+                }
+                timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, count);
+            }
+
+            if (selectedKey is not null && timelineRows.FirstOrDefault(row => row.Incident.Key == selectedKey) is { } selected)
+            {
+                if (!ReferenceEquals(TimelineList.SelectedItem, selected))
+                    TimelineList.SelectedItem = selected;
+                if (focusResult)
+                    TimelineList.ScrollIntoView(selected);
+            }
+        }
+        finally
+        {
+            updatingTimeline = false;
+        }
+
+        TimelineCount.Text = results.Count == 0 ? (reading ? "Loading events…" : "No recorded events in this view")
+            : $"{results.Count:N0} {(results.Count == 1 ? "event" : "events")}";
+        LoadOlderButton.Visibility = results.Count > rowLimit ? Visibility.Visible : Visibility.Collapsed;
+        if (TimelineList.SelectedItem is TimelineRow active)
+            ShowTimelineDetail(active.Incident);
+        else
+            ShowTimelinePlaceholder();
+    }
+
+    private void TimelineList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TimelineRow row)
+            ShowTimelineDetail(row.Incident);
+    }
+
+    private void TimelineList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!updatingTimeline && TimelineList.SelectedItem is TimelineRow row)
+            ShowTimelineDetail(row.Incident);
+    }
+
+    private void ShowTimelinePlaceholder()
+    {
+        if (shownDetailKey is null && TimelineDetail.Children.Count > 0)
+            return;
+
+        shownDetailKey = null;
+        shownDetailFingerprint = null;
+        expandedRecords.Clear();
+        TimelineDetail.Children.Clear();
+        TimelineDetail.Children.Add(Heading("Event details", title: true));
+        TimelineDetail.Children.Add(Text("Select an event to see what Windows recorded.", secondary: true));
+    }
+
+    private void ShowTimelineDetail(Incident incident)
+    {
+        var detailRange = drill?.Interval ?? range;
+        var nearby = incidents.Where(item => item.Key != incident.Key
+                && (item.Timestamp - incident.Timestamp).Duration() <= NearbyWindow)
+            .OrderBy(item => (item.Timestamp - incident.Timestamp).Duration()).ToArray();
+        var recurrence = incident.EntityKey is null
+            ? 0
+            : incidents.Count(item => item.Category == incident.Category && item.Kind == incident.Kind
+                && StringComparer.OrdinalIgnoreCase.Equals(item.EntityKey, incident.EntityKey)
+                && detailRange.Contains(item.Timestamp));
+        var fingerprint = $"{incident.Description}|{recurrence}|{string.Join(',', incident.Records.Select(record => record.Key))}|"
+            + string.Join(',', nearby.Select(item => item.Key));
+        var sameSelection = shownDetailKey == incident.Key;
+        if (sameSelection && shownDetailFingerprint == fingerprint)
+            return;
+
+        var previousScroll = sameSelection ? TimelineDetailScroll.VerticalOffset : 0;
+        if (!sameSelection)
+            expandedRecords.Clear();
+        shownDetailKey = incident.Key;
+        shownDetailFingerprint = fingerprint;
+        var panel = TimelineDetail;
+        panel.Children.Clear();
+        panel.Children.Add(Heading(incident.Title, title: true));
+        panel.Children.Add(Text($"{LocalStamp(incident.Timestamp)}  ·  {incident.Timestamp.ToLocalTime():zzz}", secondary: true));
+        panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What Windows recorded"));
+        panel.Children.Add(Text(incident.Description));
+        if (recurrence > 0 && incident.Category != Categories.Markers)
+        {
+            panel.Children.Add(Text($"{recurrence:N0} {(recurrence == 1 ? "event" : "events")} of this type for {incident.EntityName ?? "this source"} in the selected date range.",
+                secondary: true));
+            if (recurrence > 1 && drill?.Interval is null)
+            {
+                panel.Children.Add(Action("See recurrence in Statistics", (_, _) =>
+                {
+                    if (incident.EntityKey is null)
+                        return;
+                    SelectStatistics(incident.Category, incident.EntityKey, incident.Kind);
+                }));
+            }
+        }
+
+        if (incident.Records.Count > 0)
+        {
+            panel.Children.Add(Heading("Supporting records"));
+            foreach (var record in incident.Records)
+                panel.Children.Add(RecordDetail(record));
+        }
+
+        panel.Children.Add(Heading("Nearby events"));
+        panel.Children.Add(Text("Within 5 minutes. Timing alone can't establish a cause.", secondary: true));
+        if (nearby.Length == 0)
+            panel.Children.Add(Text("No nearby events in the available records.", secondary: true));
+        foreach (var item in nearby.Take(6))
+        {
+            var current = item;
+            var text = $"{SignedOffset(current.Timestamp - incident.Timestamp)}  ·  {current.Title}";
+            panel.Children.Add(Action(text, (_, _) =>
+            {
+                var interval = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1));
+                OpenTimeline(new DrillFilter("Nearby events", null, null, Interval: interval), current.Key);
+            }));
+        }
+        if (nearby.Length > 6)
+            panel.Children.Add(Action($"Open all {nearby.Length} nearby events", (_, _) =>
+                OpenTimeline(new DrillFilter("Nearby events", null, null,
+                    Keys: nearby.Select(item => item.Key).ToHashSet(StringComparer.Ordinal),
+                    Interval: new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1))))));
+
+        if (incident.Records.Count > 0)
+            panel.Children.Add(Action("Copy redacted summary…", async (_, _) => await CopySummaryAsync(incident)));
+        TimelineDetailScroll.ChangeView(null, previousScroll, null, true);
+    }
+
+    private Expander RecordDetail(EventRecord record)
+    {
+        var sourceHeader = record.Id > 0 ? $"{record.Provider}  ·  {record.Id}" : record.Provider;
+        var expander = new Expander
+        {
+            Header = Text(sourceHeader),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            IsExpanded = expandedRecords.Contains(record.Key)
+        };
+        expander.Expanding += (_, _) =>
+        {
+            expandedRecords.Add(record.Key);
+            expander.Content ??= BuildRecordContent(record);
+        };
+        expander.Collapsed += (_, _) => expandedRecords.Remove(record.Key);
+        if (expander.IsExpanded)
+            expander.Content = BuildRecordContent(record);
+        return expander;
+    }
+
+    private static FrameworkElement BuildRecordContent(EventRecord record)
+    {
+        var details = new StackPanel { Spacing = 8 };
+        var identifying = $"Channel: {record.Channel}\nProvider: {record.Provider}\nRecord: {record.RecordId}\n"
+            + $"Recorded: {record.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}";
+        if (record.Id > 0)
+            identifying += $"\nEvent ID: {record.Id}   Schema version: {record.Version}";
+        if (record.Fields.TryGetValue("WindowsLevel", out var level))
+        {
+            var severity = level switch
+            {
+                "0" => "Log always",
+                "1" => "Critical",
+                "2" => "Error",
+                "3" => "Warning",
+                "4" => "Information",
+                "5" => "Verbose",
+                _ => level
+            };
+            identifying += $"\nWindows level: {severity}";
+        }
+        details.Children.Add(new TextBlock { Text = identifying, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+        if (record.Message is { Length: > 0 } message)
+            details.Children.Add(new TextBlock { Text = message, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+        if (record.Xml is { Length: > 0 } || record.Fields.Count > 0)
+        {
+            var raw = record.Xml ?? string.Join("\n", record.Fields.Select(field => $"{field.Key}: {field.Value}"));
+            details.Children.Add(new Expander
+            {
+                Header = record.Xml is null ? "Native notification metadata" : "Raw XML",
+                Content = new TextBox
+                {
+                    Text = raw,
+                    IsReadOnly = true,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 250,
+                    FontFamily = new FontFamily("Consolas")
+                },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            });
+        }
+        return details;
+    }
+
+    private async Task CopySummaryAsync(Incident incident)
+    {
+        var summary = IncidentSummary.Create(incident);
+        var preview = new TextBox
+        {
+            Text = summary,
+            AcceptsReturn = true,
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 300
+        };
+        var target = Dialog("Redacted summary", preview, "Copy");
+        if (await target.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var data = new DataPackage();
+            data.SetText(summary);
+            Clipboard.SetContent(data);
+        }
+    }
+
+    private static string SignedOffset(TimeSpan offset)
+    {
+        if (offset.Duration() < TimeSpan.FromSeconds(1))
+            return "0s";
+
+        return (offset < TimeSpan.Zero ? "−" : "+") + FormatDuration(offset.Duration());
+    }
+
+    private static string FormatDuration(TimeSpan span)
+    {
+        if (span >= TimeSpan.FromDays(1))
+            return $"{(int)span.TotalDays}d {span.Hours}h";
+        if (span >= TimeSpan.FromHours(1))
+            return $"{(int)span.TotalHours}h {span.Minutes}m";
+        if (span >= TimeSpan.FromMinutes(1))
+            return $"{(int)span.TotalMinutes}m {span.Seconds}s";
+        return $"{(int)span.TotalSeconds}s";
+    }
+}
+
+public sealed class TimelineRow : INotifyPropertyChanged
+{
+    internal TimelineRow(Incident incident, string day, bool showDay, int recurrence)
+    {
+        Incident = incident;
+        Subtitle = FormatSubtitle(incident, recurrence);
+        Day = day;
+        DayVisibility = showDay ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public Incident Incident { get; private set; }
+    public string Day { get; private set; }
+    public Visibility DayVisibility { get; private set; }
+    public string Time => Incident.Timestamp.ToLocalTime().ToString("t");
+    public string Glyph => MainWindow.TopicGlyph(Incident.Category);
+    public string Title => Incident.Title;
+    public string Subtitle { get; private set; }
+    public string AccessibleName => $"{Day} {Time}, {Title}, {Subtitle}";
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Update(Incident incident, string day, bool showDay, int recurrence)
+    {
+        var oldTitle = Title;
+        Incident = incident;
+        if (oldTitle != Title)
+            Changed(nameof(Title));
+        if (Day != day)
+        {
+            Day = day;
+            Changed(nameof(Day));
+        }
+        var visibility = showDay ? Visibility.Visible : Visibility.Collapsed;
+        if (DayVisibility != visibility)
+        {
+            DayVisibility = visibility;
+            Changed(nameof(DayVisibility));
+        }
+        var subtitle = FormatSubtitle(incident, recurrence);
+        if (Subtitle != subtitle)
+        {
+            Subtitle = subtitle;
+            Changed(nameof(Subtitle));
+            Changed(nameof(AccessibleName));
+        }
+    }
+
+    private static string FormatSubtitle(Incident incident, int recurrence) =>
+        recurrence > 1 && incident.EntityKey is not null ? $"{incident.Kind}  ·  {recurrence:N0} occurrences" : incident.Kind;
+
+    private void Changed([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

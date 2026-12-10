@@ -1,0 +1,8 @@
+.vs/
+bin/
+obj/
+TestResults/
+artifacts/
+*.user
+*.binlog
+*.evtx
