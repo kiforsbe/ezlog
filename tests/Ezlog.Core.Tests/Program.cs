@@ -11,6 +11,7 @@ var checks = new (string Name, Action Run)[]
     ("Cause analysis ranks recorded reasons and retains evidence for timing clues", CauseAnalysis),
     ("Graphics causes rank capture-time evidence ahead of possible explanations", GraphicsDiagnosisChecks.Run),
     ("Windows connectivity and device events preserve the original diagnostic evidence", NetworkDeviceChecks.Run),
+    ("Managed crashes and deployment failures require exact companion evidence", AppDeploymentChecks.Run),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),

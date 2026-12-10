@@ -1,6 +1,6 @@
 namespace Ezlog.Core;
 
-public static class IncidentBuilder
+public static partial class IncidentBuilder
 {
     private static readonly TimeSpan ReportWindow = TimeSpan.FromMinutes(5);
 
@@ -23,6 +23,7 @@ public static class IncidentBuilder
         JoinBootEvidence(source, evidence, attached);
         JoinUpdateEvidence(source, evidence, attached);
         JoinInstallerEvidence(source, evidence, attached);
+        JoinAppDeploymentEvidence(source, evidence, attached);
 
         return source.Where(record => !attached.Contains(record.Key))
             .Select(record =>

@@ -52,6 +52,20 @@ Equal("4242", msi.Fields["ExecutionProcessId"], "MSI process identity");
 var unrelated = WindowsEventProjection.Decode(msiXml.Replace("MsiInstaller", "Other installer", StringComparison.Ordinal));
 Equal(false, unrelated.Fields.ContainsKey("MsiProductCode"), "An unrelated event must not get an MSI identity");
 
+var runtimeXml = $"""
+    <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+      <System>
+        <Provider Name=".NET Runtime"/><EventID>1026</EventID>
+        <Version>0</Version><Execution ProcessID="4243"/><Channel>Application</Channel>
+        <Correlation ActivityID="{productCode:B}"/>
+      </System>
+      <EventData><Data Name="SystemActivityId">other</Data><Data Name="ExecutionProcessId">999</Data></EventData>
+    </Event>
+    """;
+var runtimeFields = WindowsEventProjection.Decode(runtimeXml).Fields;
+Equal("4243", runtimeFields["ExecutionProcessId"], "Runtime process is the Windows writer, not a payload field");
+Equal(productCode.ToString("D"), runtimeFields["SystemActivityId"], "Correlation activity must come from the System element");
+
 var source = new WindowsEventSource();
 var end = DateTimeOffset.UtcNow;
 var range = new DateRange(end.AddDays(-7), end);
@@ -63,6 +77,8 @@ if (page.Records.Any(record => !range.Contains(record.Timestamp)))
 if (!page.Records.SequenceEqual(page.Records.OrderByDescending(record => record.Timestamp)))
     throw new InvalidOperationException("History is not ordered newest first.");
 Console.WriteLine($"History smoke read {page.Records.Count} records across {page.Coverage.Count} source statuses.");
+var appx = IncidentBuilder.Build(page.Records).Where(incident => incident.Kind == "App package deployment failed").ToArray();
+Console.WriteLine($"App package history found {appx.Length} failures, including {appx.Count(incident => incident.Records.Count > 1)} paired records.");
 var graphicsIncidents = IncidentBuilder.Build(page.Records).Where(incident => incident.Category == Categories.Display).ToArray();
 var linkedGraphicsReports = graphicsIncidents.Where(incident => IncidentAnalysis.GraphicsEvidenceFor(incident) is not null).ToArray();
 var graphicsFindings = IncidentAnalysis.Analyze(graphicsIncidents, linkedGraphicsReports, range);

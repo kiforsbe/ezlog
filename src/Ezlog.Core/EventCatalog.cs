@@ -21,6 +21,9 @@ internal static partial class EventCatalog
             return WindowsReport(record);
         }
 
+        if (AppDeploymentEvent(record) is { } deployment)
+            return deployment;
+
         if (Equal(record.Channel, "ezlog/Device") && Equal(record.Provider, "Ezlog.USB") &&
             record.Version == 0 && record.Id is 1 or 2)
         {
@@ -130,6 +133,9 @@ internal static partial class EventCatalog
     internal static Incident WithEvidence(Incident incident, IReadOnlyList<EventRecord> records)
     {
         var description = incident.Description;
+        if (incident.Kind == "App crash" && records.Select(ReadRuntimeFailure).OfType<RuntimeFailure>().FirstOrDefault() is { } runtime)
+            description = Describe(description, ("Managed exception", runtime.Exception), (".NET version", runtime.Version),
+                ("Exception HRESULT", runtime.HResult));
         if (incident.Kind == "Unexpected restart" && FormatStopCode(Field(records[0], "BugcheckCode")) is null)
         {
             var fromReport = records.Where(IsBugcheckReport).Select(record => Field(record, "param1"))

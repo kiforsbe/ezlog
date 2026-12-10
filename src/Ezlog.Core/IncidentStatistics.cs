@@ -538,13 +538,21 @@ public static class IncidentStatistics
                 return ["Microsoft-Windows-NCSI/Operational"];
         }
 
+        if (EventCatalog.Equal(category, Categories.Updates))
+        {
+            if (kind == EventCatalog.AppxFailureKind || entity?.StartsWith("appx:", StringComparison.OrdinalIgnoreCase) == true)
+                return [EventCatalog.AppxLog];
+
+            string[] required = ["System", "Microsoft-Windows-WindowsUpdateClient/Operational", "Application"];
+            return series.Any(item => item.Kind == EventCatalog.AppxFailureKind) ? [..required, EventCatalog.AppxLog] : required;
+        }
+
         return category switch
         {
             Categories.Display or Categories.Memory or Categories.Hardware => ["System", "Application"],
             Categories.Storage or Categories.Power => ["System"],
             Categories.Network => ["Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-NetworkProfile/Operational",
                 "Microsoft-Windows-NCSI/Operational"],
-            Categories.Updates => ["System", "Microsoft-Windows-WindowsUpdateClient/Operational", "Application"],
             Categories.Printing => ["Microsoft-Windows-PrintService/Admin", "Microsoft-Windows-PrintService/Operational"],
             Categories.Protection => ["Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-CodeIntegrity/Operational"],
             _ => []

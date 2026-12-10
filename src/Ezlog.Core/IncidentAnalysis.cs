@@ -39,6 +39,7 @@ public static partial class IncidentAnalysis
         foreach (var target in selected.OrderBy(item => item.Timestamp))
         {
             observations.AddRange(GraphicsCauses(target));
+            observations.AddRange(AppDeploymentCauses(target));
             if (DirectReason(target) is { } recorded)
                 observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, []));
 

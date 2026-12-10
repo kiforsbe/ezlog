@@ -12,7 +12,7 @@ internal sealed record WindowsLogQuery(string Channel, params WindowsLogQuery.Pr
     internal static IReadOnlyList<WindowsLogQuery> Catalog { get; } =
     [
         new("Application", new("Application Error", 1000), new("Application Hang", 1002),
-            new("Windows Error Reporting", 1001), new("MsiInstaller", 1033, 11707, 11708)),
+            new("Windows Error Reporting", 1001), new(".NET Runtime", 1026), new("MsiInstaller", 1033, 11707, 11708)),
         new("System", new("Microsoft-Windows-Kernel-General", 12),
             new("Microsoft-Windows-Kernel-Power", 41, 42, 107, 506, 507),
             new("Microsoft-Windows-Power-Troubleshooter", 1), new("User32", 1074),
@@ -29,6 +29,7 @@ internal sealed record WindowsLogQuery(string Channel, params WindowsLogQuery.Pr
         new("Microsoft-Windows-NetworkProfile/Operational", new Provider("Microsoft-Windows-NetworkProfile", 10000, 10001)),
         new("Microsoft-Windows-NCSI/Operational", new Provider("Microsoft-Windows-NCSI", 4042)),
         new("Microsoft-Windows-WindowsUpdateClient/Operational", new Provider("Microsoft-Windows-WindowsUpdateClient", 19, 20, 43)),
+        new("Microsoft-Windows-AppXDeploymentServer/Operational", new Provider("Microsoft-Windows-AppXDeployment-Server", 401, 404)),
         new("Microsoft-Windows-Kernel-PnP/Configuration", new Provider("Microsoft-Windows-Kernel-PnP", 400, 410, 411, 420, 430)),
         new("Microsoft-Windows-DeviceSetupManager/Admin", new Provider("Microsoft-Windows-DeviceSetupManager", 160)),
         new("Microsoft-Windows-PrintService/Admin", new Provider("Microsoft-Windows-PrintService", 372)),

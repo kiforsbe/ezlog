@@ -40,10 +40,10 @@ public sealed partial class MainWindow
             panel.Children.Add(Text($"Found references to {captures.Length:N0} original graphics capture times.", secondary: true));
         foreach (var limitation in captures.Select(item => item.Limitation).OfType<string>().Distinct().Take(2))
             panel.Children.Add(Text(limitation, secondary: true));
-        var recordedGraphicsSignals = findings.SelectMany(item => item.EvidenceRecords ?? [])
+        var recordedSignals = findings.SelectMany(item => item.EvidenceRecords ?? [])
             .DistinctBy(record => record.Key).GroupBy(IncidentAnalysis.DescribeGraphicsEvidence)
             .OrderByDescending(group => group.Count());
-        foreach (var group in recordedGraphicsSignals.Take(4))
+        foreach (var group in recordedSignals.Take(4))
         {
             var count = group.Count() > 1 ? $" ×{group.Count():N0}" : "";
             panel.Children.Add(Text($"{group.Key}{count}", secondary: true));
@@ -73,7 +73,7 @@ public sealed partial class MainWindow
                 card.Children.Add(Text(basis + support, secondary: true));
                 card.Children.Add(Text(finding.Explanation));
                 if (finding.EvidenceRecords is { Count: > 0 } historical)
-                    card.Children.Add(GraphicsEvidenceDetails(historical));
+                    card.Children.Add(SupportingRecordDetails(historical));
                 var supporting = finding.IncidentKeys.Where(evidence.ContainsKey).Select(key => evidence[key])
                     .OrderBy(item => item.Timestamp).ToArray();
                 if (supporting.Length > 1)
@@ -132,7 +132,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private Expander GraphicsEvidenceDetails(IReadOnlyList<EventRecord> records)
+    private Expander SupportingRecordDetails(IReadOnlyList<EventRecord> records)
     {
         var details = new Expander
         {

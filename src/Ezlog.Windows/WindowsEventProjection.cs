@@ -71,8 +71,29 @@ internal static class WindowsEventProjection
         if (system?.Element(NativeNamespace + "Level") is { } level)
             fields.TryAdd("WindowsLevel", level.Value);
 
+        fields.Remove("SystemActivityId");
+        var activity = (string?)system?.Element(NativeNamespace + "Correlation")?.Attribute("ActivityID");
+        if (Guid.TryParse(activity, out var activityId) && activityId != Guid.Empty)
+            fields.Add("SystemActivityId", activityId.ToString("D"));
+        AddRuntimeIdentity(system, fields);
         AddMsiIdentity(root, system, fields);
         return (timestamp, fields);
+    }
+
+    private static void AddRuntimeIdentity(XElement? system, IDictionary<string, string> fields)
+    {
+        var channel = (string?)system?.Element(NativeNamespace + "Channel");
+        var provider = (string?)system?.Element(NativeNamespace + "Provider")?.Attribute("Name");
+        if (!string.Equals(channel, "Application", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(provider, ".NET Runtime", StringComparison.OrdinalIgnoreCase) ||
+            (string?)system?.Element(NativeNamespace + "EventID") != "1026" ||
+            (string?)system?.Element(NativeNamespace + "Version") != "0")
+            return;
+
+        fields.Remove("ExecutionProcessId");
+        var process = (string?)system?.Element(NativeNamespace + "Execution")?.Attribute("ProcessID");
+        if (uint.TryParse(process, NumberStyles.None, CultureInfo.InvariantCulture, out var processId) && processId != 0)
+            fields.Add("ExecutionProcessId", processId.ToString(CultureInfo.InvariantCulture));
     }
 
     private static void AddMsiIdentity(XElement root, XElement? system, IDictionary<string, string> fields)

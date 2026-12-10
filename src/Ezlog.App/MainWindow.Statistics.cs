@@ -14,6 +14,7 @@ public sealed partial class MainWindow
         new(Categories.Apps, "App crashes", "App crash"),
         new(Categories.Apps, "App hangs", "App hang"),
         new(Categories.Apps, "Application reports", "Application report"),
+        new(Categories.Apps, ".NET app failures", ".NET app failure"),
         new(Categories.Devices, "Device activity"),
         new(Categories.Network, "Network activity"),
         new(Categories.Updates, "Windows updates"),
