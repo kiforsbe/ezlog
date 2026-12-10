@@ -494,7 +494,8 @@ public static class IncidentStatistics
 
         return category switch
         {
-            Categories.Storage or Categories.Power or Categories.Display or Categories.Memory or Categories.Hardware => ["System"],
+            Categories.Display or Categories.Memory or Categories.Hardware => ["System", "Application"],
+            Categories.Storage or Categories.Power => ["System"],
             Categories.Network => ["Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-NetworkProfile/Operational",
                 "Microsoft-Windows-NCSI/Operational"],
             Categories.Updates => ["System", "Microsoft-Windows-WindowsUpdateClient/Operational", "Application"],

@@ -3,6 +3,8 @@ using Ezlog.Core;
 var checks = new (string Name, Action Run)[]
 {
     ("Application reports require matching IDs and compatible outcomes", ApplicationReports),
+    ("Windows problem reports explain known signatures and label unknown ones", ReportDescriptions),
+    ("Repeated report entries group only with matching IDs and signatures", RepeatedReports),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),
@@ -56,6 +58,68 @@ static void ApplicationReports()
     Expect(results.Single(item => item.Key == blank.Key).EntityName is null, "Unknown app remains unknown");
     Expect(results.Single(item => item.Key == hang.Key).Kind == "App hang", "Hang separate from crash");
 }
+
+static void ReportDescriptions()
+{
+    var reports = new[]
+    {
+        Report(1, At(2), "LiveKernelEvent", ("P1", "141")),
+        Report(2, At(2), "LiveKernelEvent", ("P1", "193")),
+        Report(3, At(2), "StoreAgentInstallFailure1", ("P1", "Update;SearchForAllUpdates"), ("P2", "80073d02")),
+        Report(4, At(2), "WindowsServicingFailureInfo", ("P2", "Error: 0x800F0915")),
+        Report(5, At(2), "APPCRASH", ("P1", @"C:\Users\Private\editor.exe"), ("P4", "engine.dll"), ("P7", "c0000005")),
+        Report(6, At(2), "MoAppHang", ("P1", "Contoso.Sync_1.2.3.4_neutral__publisher"), ("P2", "praid:Sync")),
+        Report(7, At(2), "RADAR_PRE_LEAK_64", ("P1", "editor.exe")),
+        Report(8, At(2), "AppTermFailureEvent"),
+        Report(9, At(2), "crashpad_log", ("P1", "browser.exe"), ("P3", "OnLogonLaunchError|stable"), ("P4", "0x80070002")),
+        Report(10, At(2), "ExampleDiagnostic"),
+        Report(11, At(2), "") with { Provider = "Unmapped Provider", Id = 4321, Message = "First useful line\nMore source text" },
+        Report(12, At(2), "LiveKernelEvent", ("P1", "999")),
+        Report(13, At(2), "")
+    };
+    var incidents = IncidentBuilder.Build(reports).ToDictionary(item => item.Records[0].RecordId);
+    Expect(incidents[1].Title == "Graphics engine timed out (0x141)" && incidents[1].Category == Categories.Display,
+        "Use the documented meaning of the 0x141 live dump");
+    Expect(incidents[2].Title == "Windows captured a graphics diagnostic (0x193)", "0x193 does not prove a timeout");
+    Expect(incidents[3].Title == "Store app update blocked by files in use" &&
+        incidents[3].Description.Contains("0x80073D02"), "Explain the deployment status");
+    Expect(incidents[4].Title == "Windows repair files could not be found", "Explain the servicing status");
+    Expect(incidents[5].Title == "Crash report for editor.exe" && incidents[5].Description.Contains("engine.dll") &&
+        incidents[5].Description.Contains("0xC0000005") && !IncidentSummary.Create(incidents[5]).Contains("editor.exe"),
+        "App report names the executable and fault clues while sharing stays redacted");
+    Expect(incidents[6].Title == "App hang report for Contoso.Sync", "Packaged hang identifies the package");
+    Expect(incidents[7].Title == "Possible memory leak in editor.exe", "Classify RADAR as a diagnostic hint");
+    Expect(incidents[8].Title == "App termination failure report", "Expose the report type even when no app is identified");
+    Expect(incidents[9].Title == "browser.exe failed to start at sign-in" &&
+        incidents[9].Description.Contains("0x80070002"), "Translate a reporter's operation without claiming a crash");
+    Expect(incidents[10].Title == "Windows Error Reporting · ExampleDiagnostic", "Unknown signature keeps the original type");
+    Expect(incidents[11].Title == "Unmapped Provider · event 4321" &&
+        incidents[11].Description.Contains("First useful line"), "Unknown record still shows its source and message");
+    Expect(incidents[12].Title == "Windows kernel diagnostic (0x999)" && incidents[12].Category == Categories.Hardware,
+        "Unknown kernel code stays visible and has no invented diagnosis");
+    Expect(incidents[13].Title == "Windows Error Reporting · event 1001", "Missing signature still identifies the source");
+}
+
+static void RepeatedReports()
+{
+    const string id = "46c2f393-e427-4232-873c-4c25b0145ec7";
+    var first = Report(1, At(1), "LiveKernelEvent", ("ReportId", id), ("P1", "141"), ("P2", "1"));
+    var same = Report(2, At(3), "livekernelevent", ("ReportId", $"{{{id.ToUpperInvariant()}}}"), ("P1", "141"), ("P2", "1"));
+    var changed = Report(3, At(3), "LiveKernelEvent", ("ReportId", id), ("P1", "141"), ("P2", "2"));
+    var differentId = Report(4, At(3), "LiveKernelEvent", ("ReportId", Guid.NewGuid().ToString()), ("P1", "141"), ("P2", "1"));
+    var noId = Report(5, At(3), "LiveKernelEvent", ("P1", "141"), ("P2", "1"));
+    var differentGeneration = same with { Generation = "cleared", RecordId = 6 };
+    var results = IncidentBuilder.Build([same, first, changed, differentId, noId, differentGeneration]);
+    var incident = results.Single(item => item.Key == first.Key);
+    Expect(results.Count == 5 && incident.Timestamp == same.Timestamp &&
+        incident.Records.Select(item => item.RecordId).SequenceEqual([1L, 2L]) &&
+        incident.Title.StartsWith("Repeat report", StringComparison.Ordinal) &&
+        incident.Description.Contains("logged this same report 2 times"),
+        "A repeated report stays visible on its latest log date without changing its identity or claiming a new incident");
+}
+
+static EventRecord Report(long recordId, DateTimeOffset time, string type, params (string, string)[] signature) =>
+    Record("Application", "Windows Error Reporting", 1001, recordId, time, [("EventName", type), ..signature]);
 
 static void EvidenceKeys()
 {

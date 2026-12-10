@@ -122,6 +122,7 @@ public sealed partial class MainWindow
         || incident.Kind.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.EntityName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
+        || incident.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.Records.Any(record => record.Id.ToString() == query
             || record.Provider.Contains(query, StringComparison.OrdinalIgnoreCase));
 
@@ -274,8 +275,31 @@ public sealed partial class MainWindow
         if (incident.Records.Count > 0)
         {
             panel.Children.Add(Heading("Supporting records"));
-            foreach (var record in incident.Records)
+            foreach (var record in incident.Records.Take(3))
                 panel.Children.Add(RecordDetail(record));
+            if (incident.Records.Count > 3)
+            {
+                var more = new Expander
+                {
+                    Header = $"Show {incident.Records.Count - 3:N0} more supporting records",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    IsExpanded = incident.Records.Skip(3).Any(record => expandedRecords.Contains(record.Key))
+                };
+                void LoadMore()
+                {
+                    if (more.Content is not null)
+                        return;
+                    var records = new StackPanel { Spacing = 6 };
+                    foreach (var record in incident.Records.Skip(3))
+                        records.Children.Add(RecordDetail(record));
+                    more.Content = records;
+                }
+                more.Expanding += (_, _) => LoadMore();
+                if (more.IsExpanded)
+                    LoadMore();
+                panel.Children.Add(more);
+            }
         }
 
         panel.Children.Add(Heading("Nearby events"));
@@ -432,6 +456,7 @@ public sealed class TimelineRow : INotifyPropertyChanged
 
     internal void Update(Incident incident, string day, bool showDay, int recurrence)
     {
+        var oldAccessibleName = AccessibleName;
         var oldTitle = Title;
         Incident = incident;
         if (oldTitle != Title)
@@ -452,12 +477,15 @@ public sealed class TimelineRow : INotifyPropertyChanged
         {
             Subtitle = subtitle;
             Changed(nameof(Subtitle));
-            Changed(nameof(AccessibleName));
         }
+        if (AccessibleName != oldAccessibleName)
+            Changed(nameof(AccessibleName));
     }
 
     private static string FormatSubtitle(Incident incident, int recurrence) =>
-        recurrence > 1 && incident.EntityKey is not null ? $"{incident.Kind}  ·  {recurrence:N0} occurrences" : incident.Kind;
+        incident.Category == Categories.Other ? incident.Description
+            : recurrence > 1 && incident.EntityKey is not null ? $"{incident.Kind}  ·  {recurrence:N0} occurrences"
+            : incident.Kind;
 
     private void Changed([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

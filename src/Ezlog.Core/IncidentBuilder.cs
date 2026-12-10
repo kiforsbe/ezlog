@@ -18,21 +18,7 @@ public static class IncidentBuilder
 
         var evidence = new Dictionary<string, List<EventRecord>>(StringComparer.OrdinalIgnoreCase);
         var attached = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var report in source.Where(EventCatalog.IsApplicationReport))
-        {
-            if (ReadId(report, "ReportId") is not { } id || ReportKind(report) is not { } kind)
-            {
-                continue;
-            }
-
-            var matches = primaryReports[id].Where(candidate =>
-                EventCatalog.ApplicationKind(candidate) == kind &&
-                (report.Timestamp - candidate.Timestamp).Duration() <= ReportWindow).Take(2).ToArray();
-            if (matches.Length == 1)
-            {
-                AddEvidence(matches[0], report, evidence, attached);
-            }
-        }
+        JoinProblemReports(source, primaryReports, evidence, attached);
 
         JoinBootEvidence(source, evidence, attached);
         JoinUpdateEvidence(source, evidence, attached);
@@ -49,6 +35,43 @@ public static class IncidentBuilder
             .OrderByDescending(incident => incident.Timestamp)
             .ThenBy(incident => incident.Key, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static void JoinProblemReports(EventRecord[] source, ILookup<Guid, EventRecord> primaryReports,
+        Dictionary<string, List<EventRecord>> evidence, HashSet<string> attached)
+    {
+        var groups = source.Where(EventCatalog.IsApplicationReport).GroupBy(record =>
+        {
+            var id = ReadId(record, "ReportId");
+            var type = EventCatalog.Field(record, "EventName")?.ToUpperInvariant();
+            return (Id: id, Type: type, record.Generation,
+                Signature: (EventCatalog.Field(record, "P1"), EventCatalog.Field(record, "P2"),
+                    EventCatalog.Field(record, "P3"), EventCatalog.Field(record, "P4"), EventCatalog.Field(record, "P5"),
+                    EventCatalog.Field(record, "P6"), EventCatalog.Field(record, "P7"), EventCatalog.Field(record, "P8"),
+                    EventCatalog.Field(record, "P9"), EventCatalog.Field(record, "P10")),
+                UngroupedKey: id is null || type is null ? record.Key : null);
+        });
+
+        foreach (var group in groups)
+        {
+            if (group.Key.Id is { } id && EventCatalog.ReportApplicationKind(group.Key.Type) is { } kind)
+            {
+                var matches = primaryReports[id].Where(candidate => candidate.Generation == group.Key.Generation
+                    && EventCatalog.ApplicationKind(candidate) == kind
+                    && group.Any(report => (report.Timestamp - candidate.Timestamp).Duration() <= ReportWindow))
+                    .Take(2).ToArray();
+                if (matches.Length == 1)
+                {
+                    foreach (var report in group)
+                        AddEvidence(matches[0], report, evidence, attached);
+                    continue;
+                }
+            }
+
+            var first = group.First();
+            foreach (var repeat in group.Skip(1))
+                AddEvidence(first, repeat, evidence, attached);
+        }
     }
 
     private static void JoinBootEvidence(EventRecord[] source, Dictionary<string, List<EventRecord>> evidence,
@@ -169,17 +192,4 @@ public static class IncidentBuilder
 
     private static Guid? ReadId(EventRecord record, params string[] keys) =>
         Guid.TryParse(EventCatalog.Field(record, keys), out var id) && id != Guid.Empty ? id : null;
-
-    private static string? ReportKind(EventRecord record)
-    {
-        var eventName = EventCatalog.Field(record, "EventName");
-        if (eventName?.StartsWith("AppHang", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            return "App hang";
-        }
-
-        return eventName?.ToUpperInvariant() is "APPCRASH" or "BEX" or "BEX64" or "CLR20R3" or "MOAPPCRASH"
-            ? "App crash"
-            : null;
-    }
 }

@@ -21,8 +21,7 @@ internal static partial class EventCatalog
 
         if (IsApplicationReport(record))
         {
-            return Make(record, Categories.Apps, "Application report", "Windows recorded a problem report",
-                "Open the report for the event type and details Windows recorded.");
+            return WindowsReport(record);
         }
 
         if (Equal(record.Channel, "ezlog/Device") && Equal(record.Provider, "Ezlog.USB") &&
@@ -191,6 +190,20 @@ internal static partial class EventCatalog
             }
         }
 
+        if (records.Count > 1 && IsApplicationReport(records[0]))
+        {
+            var first = records[0].Timestamp.ToLocalTime();
+            description += $"{Environment.NewLine}Windows logged this same report {records.Count:N0} times. "
+                + $"First available entry {first:yyyy-MM-dd HH:mm:ss zzz}. The Timeline shows the latest log entry.";
+            return incident with
+            {
+                Records = records,
+                Timestamp = records[^1].Timestamp,
+                Title = $"Repeat report · {incident.Title}",
+                Description = description
+            };
+        }
+
         return incident with { Records = records, Description = description };
     }
 
@@ -233,7 +246,9 @@ internal static partial class EventCatalog
             _ => "Update started"
         };
         var key = UpdateIdentity(record);
-        return Make(record, Categories.Updates, kind, $"Windows {char.ToLowerInvariant(kind[0])}{kind[1..]}",
+        var title = string.IsNullOrEmpty(kb) ? DisplayLabel(update) : kb.ToUpperInvariant();
+        return Make(record, Categories.Updates, kind,
+            title is null ? $"Windows {char.ToLowerInvariant(kind[0])}{kind[1..]}" : $"{kind} · {title}",
             Describe("Windows Update recorded an installation event.", ("Update", update),
                 ("Error code", Field(record, "errorCode"))), key, string.IsNullOrEmpty(kb) ? update : kb.ToUpperInvariant());
     }
@@ -396,8 +411,8 @@ internal static partial class EventCatalog
     }
 
     private static Incident Unknown(EventRecord record) =>
-        Make(record, Categories.Other, "Windows record", "Windows recorded an event",
-            "Open the original record for its provider, event ID and message.");
+        Make(record, Categories.Other, "Windows record", $"{DisplayLabel(record.Provider) ?? "Windows"} · event {record.Id}",
+            DisplayLabel(record.Message) ?? "Windows supplied no readable message. The original record has the available details.");
 
     private static Incident Make(EventRecord record, string category, string kind, string title,
         string description, string? entityKey = null, string? entityName = null) =>
