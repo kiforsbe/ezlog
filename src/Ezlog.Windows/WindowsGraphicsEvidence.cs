@@ -9,6 +9,7 @@ internal sealed class WindowsGraphicsEvidence(bool live = false)
     private const int ReportLimit = 48;
     private const int RecordLimit = 192;
     private readonly Dictionary<DateTimeOffset, GraphicsReportEvidence> captures = [];
+    private readonly WindowsGraphicsDump dumps = new();
 
     internal CoreEventRecord Enrich(CoreEventRecord report, CancellationToken cancellationToken)
     {
@@ -16,7 +17,7 @@ internal sealed class WindowsGraphicsEvidence(bool live = false)
             return report;
 
         if (captures.TryGetValue(capture, out var evidence))
-            return report with { GraphicsEvidence = evidence };
+            return report with { GraphicsEvidence = dumps.Enrich(report, evidence, cancellationToken) };
 
         if (captures.Count >= ReportLimit)
         {
@@ -27,7 +28,7 @@ internal sealed class WindowsGraphicsEvidence(bool live = false)
 
         evidence = Read(capture, cancellationToken);
         captures.Add(capture, evidence);
-        return report with { GraphicsEvidence = evidence };
+        return report with { GraphicsEvidence = dumps.Enrich(report, evidence, cancellationToken) };
     }
 
     private static GraphicsReportEvidence Read(DateTimeOffset capture, CancellationToken cancellationToken)
@@ -35,6 +36,7 @@ internal sealed class WindowsGraphicsEvidence(bool live = false)
         var window = new DateRange(capture.AddMinutes(-2), capture.AddMinutes(3));
         var system = new WindowsLogQuery("System",
             new("Display", 4101), new("nvlddmkm", 13, 153),
+            new("Microsoft-Windows-WHEA-Logger", 17),
             new("Microsoft-Windows-Kernel-General", 12),
             new("Microsoft-Windows-Kernel-Power", 107, 507),
             new("Microsoft-Windows-Power-Troubleshooter", 1),

@@ -21,9 +21,12 @@ public static partial class IncidentBuilder
         JoinProblemReports(source, primaryReports, evidence, attached);
 
         JoinBootEvidence(source, evidence, attached);
+        JoinSleepAndMemoryEvidence(source, evidence, attached);
         JoinUpdateEvidence(source, evidence, attached);
         JoinInstallerEvidence(source, evidence, attached);
         JoinAppDeploymentEvidence(source, evidence, attached);
+        JoinNetworkDeviceEvidence(source, evidence, attached);
+        JoinPrintAndProtectionEvidence(source, evidence, attached);
 
         return source.Where(record => !attached.Contains(record.Key))
             .Select(record =>
@@ -90,7 +93,7 @@ public static partial class IncidentBuilder
             }
             else if (boot is not null && record.Generation == boot.Generation &&
                 record.Timestamp - boot.Timestamp <= TimeSpan.FromMinutes(10) &&
-                EventCatalog.IsUnexpectedRestartEvidence(record))
+                (EventCatalog.IsUnexpectedRestartEvidence(record) || EventCatalog.IsDumpFailure(record)))
             {
                 pending.Add(record);
             }

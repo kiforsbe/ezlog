@@ -38,9 +38,9 @@ public sealed class WindowsEventSource
 
         try
         {
-            var graphics = new WindowsGraphicsEvidence(live: true);
+            var evidence = new WindowsSystemEvidence(live: true);
             await foreach (var record in buffer.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-                yield return graphics.Enrich(record, cancellationToken);
+                yield return evidence.Enrich(record, cancellationToken);
         }
         finally
         {
@@ -121,9 +121,10 @@ public sealed class WindowsEventSource
                 cursor.Dispose();
         }
 
-        var graphics = new WindowsGraphicsEvidence();
+        var evidence = new WindowsSystemEvidence();
         return new EventReadResult(records.OrderByDescending(record => record.Timestamp)
-                .Select(record => graphics.Enrich(record, cancellationToken)).ToArray(),
+                .Select(record => evidence.Enrich(record, cancellationToken))
+                .ToArray(),
             WindowsLogQuery.Catalog.Select(query => statuses[query.Channel]).ToArray());
     }
 

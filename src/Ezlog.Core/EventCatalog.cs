@@ -6,8 +6,6 @@ namespace Ezlog.Core;
 internal static partial class EventCatalog
 {
     private const string UpdateLog = "Microsoft-Windows-WindowsUpdateClient/Operational";
-    private static readonly string[] StorageResetProviders =
-        ["storahci", "storport", "stornvme", "iaStorA", "iaStorAC", "iaStorAVC", "iaStorVD", "Microsoft-Windows-StorPort"];
 
     internal static Incident Interpret(EventRecord record)
     {
@@ -64,7 +62,7 @@ internal static partial class EventCatalog
                 Identity("msi", MsiProductCode(record) ?? name), name);
         }
 
-        return OtherChannelEvent(record) ?? Unknown(record);
+        return StorageSpacesArrival(record) ?? PrintOrProtectionEvent(record) ?? Unknown(record);
     }
 
     internal static string? ApplicationKind(EventRecord record) =>
@@ -132,7 +130,8 @@ internal static partial class EventCatalog
 
     internal static Incident WithEvidence(Incident incident, IReadOnlyList<EventRecord> records)
     {
-        var description = incident.Description;
+        var description = DescribePrintOrProtectionEvidence(incident.Description, records);
+        description = DescribeNetworkDeviceEvidence(records, description);
         if (incident.Kind == "App crash" && records.Select(ReadRuntimeFailure).OfType<RuntimeFailure>().FirstOrDefault() is { } runtime)
             description = Describe(description, ("Managed exception", runtime.Exception), (".NET version", runtime.Version),
                 ("Exception HRESULT", runtime.HResult));
@@ -224,6 +223,9 @@ internal static partial class EventCatalog
 
     private static Incident? SystemEvent(EventRecord record)
     {
+        if (PowerMemoryStorageEvent(record) is { } system)
+            return system;
+
         if (IsBootBoundary(record))
         {
             return Make(record, Categories.Power, "System started", "Windows started",
@@ -247,95 +249,16 @@ internal static partial class EventCatalog
 
         return (record.Provider.ToUpperInvariant(), record.Id, record.Version) switch
         {
-            ("USER32" or "MICROSOFT-WINDOWS-USER32", 1074, 0) =>
-                Make(record, Categories.Power, "Shutdown requested", "A program requested a shutdown or restart",
-                    "Windows recorded a user or process requesting the transition."),
-            ("MICROSOFT-WINDOWS-KERNEL-POWER", 42, <= 3) =>
-                Make(record, Categories.Power, "Sleep started", "Windows entered sleep", "Windows recorded the sleep transition.",
-                    "power:sleep", "System sleep"),
-            ("MICROSOFT-WINDOWS-KERNEL-POWER", 107, <= 1) =>
-                Make(record, Categories.Power, "Resumed from sleep", "Windows resumed from sleep", "Windows recorded the resume transition.",
-                    "power:sleep", "System sleep"),
-            ("MICROSOFT-WINDOWS-KERNEL-POWER", 506, <= 3) or ("MICROSOFT-WINDOWS-KERNEL-POWER", 507, <= 12) =>
-                ModernStandby(record),
-            ("MICROSOFT-WINDOWS-POWER-TROUBLESHOOTER", 1, <= 3) =>
-                Make(record, Categories.Power, "Wake details", "Windows recorded wake details",
-                    Describe("Windows recorded a wake from a low-power state.", ("Slept at", Field(record, "SleepTime")),
-                        ("Woke at", Field(record, "WakeTime")), ("Reported wake source", Field(record, "WakeSourceText"))),
-                    "power:sleep", "System sleep"),
             ("DISPLAY", 4101, 0) =>
                 Make(record, Categories.Display, "Graphics driver recovery", "Windows recovered the graphics driver",
                     "Windows recorded a timeout and recovery. Nearby events can help narrow the time of a screen interruption.",
                     "display:timeout", "Graphics driver"),
-            ("MICROSOFT-WINDOWS-RESOURCE-EXHAUSTION-DETECTOR", 2004, 0) => LowMemory(record),
-            ("DISK", 153, 0) => Disk(record, "Disk operation retried",
-                "A disk operation did not complete on the first attempt, so Windows tried it again."),
-            ("DISK", 157, 0) => Disk(record, "Disk unexpectedly removed", "Windows reported an unexpected disk removal."),
-            ("NTFS" or "MICROSOFT-WINDOWS-NTFS", 55, 0) =>
-                Disk(record, "File system error", "Windows reported a file system problem. Check that backups are current."),
-            (_, 129, 0) when StorageResetProviders.Contains(record.Provider, StringComparer.OrdinalIgnoreCase) =>
-                Disk(record, "Storage reset", "Windows reset an affected storage path after it stopped responding."),
             ("MICROSOFT-WINDOWS-WHEA-LOGGER", 17 or 19 or 47, <= 1) =>
                 Hardware(record, false),
             ("MICROSOFT-WINDOWS-WHEA-LOGGER", 18 or 20 or 46, 0) =>
                 Hardware(record, true),
             _ => null
         };
-    }
-
-    private static Incident? OtherChannelEvent(EventRecord record)
-    {
-        if (Equal(record.Provider, "Microsoft-Windows-PrintService") && record.Version == 0 &&
-            ((record.Id == 307 && Equal(record.Channel, "Microsoft-Windows-PrintService/Operational")) ||
-                (record.Id == 372 && Equal(record.Channel, "Microsoft-Windows-PrintService/Admin"))))
-        {
-            var printer = record.Id == 307 ? Field(record, "Param5") : Field(record, "Param3");
-            var kind = record.Id == 307 ? "Print job processed" : "Print job failed";
-            return Make(record, Categories.Printing, kind, kind,
-                record.Id == 307 ? "Windows processed a print job in its queue." : "Windows reported an error while processing a print job.",
-                Identity("printer", printer), printer);
-        }
-
-        if (Equal(record.Channel, "Microsoft-Windows-Windows Defender/Operational") &&
-            Equal(record.Provider, "Microsoft-Windows-Windows Defender") &&
-            record.Version == 0 && record.Id is 1116 or 1117 or 1118 or 1119)
-        {
-            var threat = Field(record, "Threat Name");
-            var action = Field(record, "Action Name");
-            var kind = record.Id switch
-            {
-                1116 => "Protection detection",
-                1117 => "Protection action taken",
-                _ => "Protection action failed"
-            };
-            return Make(record, Categories.Protection, kind, kind,
-                Describe("Microsoft Defender recorded a protection event.", ("Detection", threat), ("Action", action),
-                    ("Error code", Field(record, "Error Code"))),
-                Identity("defender", Field(record, "Detection ID")), threat);
-        }
-
-        if (Equal(record.Channel, "Microsoft-Windows-CodeIntegrity/Operational") &&
-            Equal(record.Provider, "Microsoft-Windows-CodeIntegrity") &&
-            record.Version <= 5 && record.Id is 3076 or 3077)
-        {
-            var kind = record.Id == 3077 ? "Execution blocked" : "Execution audit";
-            return Make(record, Categories.Protection, kind, kind,
-                record.Id == 3077 ? "Windows enforced an app control policy." : "Windows recorded what an app control policy would block.",
-                Identity("policy", Field(record, "PolicyID", "PolicyGUID")), Field(record, "PolicyName"));
-        }
-
-        return null;
-    }
-
-    private static Incident Disk(EventRecord record, string kind, string description)
-    {
-        var number = Field(record, "DiskNumber", "DeviceNumber");
-        var drive = Field(record, "DriveName", "DeviceName") ?? (number is null ? null : $"Disk {number}")
-            ?? Field(record, "DeviceGuid");
-        return Make(record, Categories.Storage, kind, kind,
-            Describe(description, ("Disk number", number), ("Block address", Field(record, "Lba", "LogicalBlockAddress")),
-                ("Status code", Field(record, "Status", "StatusCode"))),
-            Identity("storage", drive), drive);
     }
 
     private static Incident Hardware(EventRecord record, bool uncorrected)
@@ -345,36 +268,6 @@ internal static partial class EventCatalog
         return Make(record, Categories.Hardware, kind, kind,
             "Windows received a hardware error report. A reported bus or port can cover more than one component.",
             Identity("hardware", source), source);
-    }
-
-    private static Incident ModernStandby(EventRecord record)
-    {
-        var entry = record.Id == 506;
-        var kind = entry ? "Standby started" : "Standby ended";
-        var boot = Field(record, "BootId");
-        var session = Field(record, "ScenarioInstanceIdV2", "ScenarioInstanceId");
-        var key = boot is not null && session is not null ? Identity("standby", $"{boot}/{session}") : null;
-        return Make(record, Categories.Power, kind, kind, "Windows recorded a Modern Standby transition.",
-            key, "Modern Standby");
-    }
-
-    private static Incident LowMemory(EventRecord record)
-    {
-        var consumers = new List<string>();
-        for (var index = 1; index <= 6; index++)
-        {
-            if (FileName(Field(record, $"Process_{index}_Name")) is { } name)
-            {
-                var measured = ulong.TryParse(Field(record, $"Process_{index}_CommitCharge"),
-                    CultureInfo.InvariantCulture, out var bytes);
-                consumers.Add(measured ? $"{name} ({bytes / 1048576d:N0} MiB)" : name);
-            }
-        }
-
-        return Make(record, Categories.Memory, "Low virtual memory", "Windows reported low virtual memory",
-            Describe("Windows reported pressure on committed memory at the time of this event.",
-                ("Reported commit consumers", consumers.Count == 0 ? null : string.Join(", ", consumers))),
-            "memory:commit", "Committed memory");
     }
 
     private static Incident Unknown(EventRecord record) =>

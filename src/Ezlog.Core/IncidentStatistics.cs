@@ -256,6 +256,7 @@ public static class IncidentStatistics
         "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" or "Graphics diagnostic" or
         "Low virtual memory" or "Disk operation retried" or "Disk unexpectedly removed" or
         "File system error" or "Storage reset" or "Wi-Fi disconnected" or "Wi-Fi connection failed" or "Network disconnected" or
+        "Wi-Fi association failed" or "Wi-Fi security failed" or EventCatalog.DnsLookupTimeout or EventCatalog.DhcpAddressUnavailable or
         "Internet reachability changed" or "Unexpected restart" or "Stop error" or "Sleep started" or "Resumed from sleep" or
         "Standby started" or "Standby ended" or "Wake details" or "Update installed" or "Update failed" or
         "Device driver interrupted" or "Device driver problem" or "Uncorrected hardware error" or "Corrected hardware error";
@@ -528,14 +529,23 @@ public static class IncidentStatistics
                 : required;
         }
 
-        if (EventCatalog.Equal(category, Categories.Network) && entity is not null)
+        if (EventCatalog.Equal(category, Categories.Network))
         {
-            if (entity.StartsWith("wlan:", StringComparison.OrdinalIgnoreCase))
+            if (kind == EventCatalog.DnsLookupTimeout || entity?.StartsWith("dns-name:", StringComparison.OrdinalIgnoreCase) == true)
+                return ["System"];
+            if (kind == EventCatalog.DhcpAddressUnavailable || entity?.StartsWith("dhcp-adapter:", StringComparison.OrdinalIgnoreCase) == true)
+                return [EventCatalog.DhcpLog];
+            if (kind is "Wi-Fi connected" or "Wi-Fi disconnected" or "Wi-Fi connection failed" or "Wi-Fi association failed" or "Wi-Fi security failed" ||
+                entity?.StartsWith("wlan:", StringComparison.OrdinalIgnoreCase) == true)
                 return ["Microsoft-Windows-WLAN-AutoConfig/Operational"];
-            if (entity.StartsWith("network-profile:", StringComparison.OrdinalIgnoreCase))
+            if (kind is "Network connected" or "Network disconnected" || entity?.StartsWith("network-profile:", StringComparison.OrdinalIgnoreCase) == true)
                 return ["Microsoft-Windows-NetworkProfile/Operational"];
-            if (entity.StartsWith("ncsi:", StringComparison.OrdinalIgnoreCase))
+            if (kind == "Internet reachability changed" || entity?.StartsWith("ncsi:", StringComparison.OrdinalIgnoreCase) == true)
                 return ["Microsoft-Windows-NCSI/Operational"];
+
+            string[] required = ["System", "Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-NetworkProfile/Operational",
+                "Microsoft-Windows-NCSI/Operational"];
+            return series.Any(item => item.Kind == EventCatalog.DhcpAddressUnavailable) ? [..required, EventCatalog.DhcpLog] : required;
         }
 
         if (EventCatalog.Equal(category, Categories.Updates))
@@ -551,8 +561,6 @@ public static class IncidentStatistics
         {
             Categories.Display or Categories.Memory or Categories.Hardware => ["System", "Application"],
             Categories.Storage or Categories.Power => ["System"],
-            Categories.Network => ["Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-NetworkProfile/Operational",
-                "Microsoft-Windows-NCSI/Operational"],
             Categories.Printing => ["Microsoft-Windows-PrintService/Admin", "Microsoft-Windows-PrintService/Operational"],
             Categories.Protection => ["Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-CodeIntegrity/Operational"],
             _ => []

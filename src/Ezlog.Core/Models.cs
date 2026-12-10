@@ -13,6 +13,8 @@ public sealed record EventRecord(
     string? Generation = null)
 {
     public GraphicsReportEvidence? GraphicsEvidence { get; init; }
+    public ServicingEvidence? ServicingEvidence { get; init; }
+    public WerReportEvidence? WerEvidence { get; init; }
 
     public string Key => FormattableString.Invariant(
         $"{Channel.ToUpperInvariant()}|{Generation}|{RecordId}|{Timestamp.UtcTicks}");

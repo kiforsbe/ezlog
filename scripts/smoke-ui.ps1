@@ -89,23 +89,25 @@ try {
         return
     }
 
-    $expand = Wait-For 'the collapsed disk retry group' { Find-Control 'Expand 3 events: Disk operation retried' }
+    $diskTitle = "Disk operation retried $([char]0xB7) Disk 2"
+    $diskRow = '^.+, ' + [regex]::Escape($diskTitle) + ', An operation on Disk 2'
+    $expand = Wait-For 'the collapsed disk retry group' { Find-Control "Expand 3 events: $diskTitle" }
     $null = Wait-For 'the affected disk and explanation in the timeline row' {
         Find-Control 'Disk 2.*first attempt' -Regex
     }
     Select-Control $expand
-    $null = Wait-For 'the expanded disk retry group' { Find-Control 'Collapse 3 events: Disk operation retried' }
+    $null = Wait-For 'the expanded disk retry group' { Find-Control "Collapse 3 events: $diskTitle" }
     Select-Control (Wait-For 'an individual disk retry' {
-        Find-Control '^.+, Disk operation retried, Disk 2' -Regex
+        Find-Control $diskRow -Regex
     })
-    $null = Wait-For 'the identified disk in event details' { Find-Control 'Affected.*Disk 2' -Regex }
+    $null = Wait-For 'the identified disk in event details' { Find-Control $diskTitle }
     $null = Wait-For 'the plain-language explanation in the event details' {
-        Find-Control '^A disk operation did not complete on the first attempt' -Regex
+        Find-Control '^An operation on Disk 2 did not complete on the first attempt' -Regex
     }
     $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
-    Select-Control (Find-Control 'Collapse 3 events: Disk operation retried')
-    $null = Wait-For 'the disk retry group collapsed again' { Find-Control 'Expand 3 events: Disk operation retried' }
-    if (Find-Control '^.+, Disk operation retried, Disk 2' -Regex) {
+    Select-Control (Find-Control "Collapse 3 events: $diskTitle")
+    $null = Wait-For 'the disk retry group collapsed again' { Find-Control "Expand 3 events: $diskTitle" }
+    if (Find-Control $diskRow -Regex) {
         throw 'Individual disk retries should be hidden when the group is collapsed.'
     }
 
@@ -146,9 +148,10 @@ try {
         }
         $burst = $walker.GetParent($burst)
     } while ($null -ne $burst)
-    Select-Control (Wait-For 'the link to the exact disk retries' { Find-Control '^Disk operation retried .3 . ' -Regex })
+    $diskBurst = '^' + [regex]::Escape($diskTitle) + ' \u00D73 \u00B7 '
+    Select-Control (Wait-For 'the link to the exact disk retries' { Find-Control $diskBurst -Regex })
     $null = Wait-For 'the exact three events in Timeline' { Find-Control '3 events' }
-    $null = Wait-For 'the disk group in the filtered Timeline' { Find-Control 'Expand 3 events: Disk operation retried' }
+    $null = Wait-For 'the disk group in the filtered Timeline' { Find-Control "Expand 3 events: $diskTitle" }
 
     Write-Output 'Native UI smoke passed: at-a-glance Timeline, event details, grouped Statistics and filtered drill-down.'
 }

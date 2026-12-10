@@ -18,25 +18,31 @@ internal static partial class EventCatalog
         var first = Field(record, "P1");
         var second = Field(record, "P2");
         var fourth = Field(record, "P4");
-        if (ReportApplicationKind(type) is { } appKind)
-            return AppProblemReport(record, type!, appKind);
-
-        return type?.ToUpperInvariant() switch
+        var storedApp = DisplayLabel(FileName(record.WerEvidence?.Application));
+        var incident = ReportApplicationKind(type) is { } appKind ? AppProblemReport(record, type!, appKind) : type?.ToUpperInvariant() switch
         {
             "LIVEKERNELEVENT" => LiveKernelReport(record, first),
             "STOREAGENTINSTALLFAILURE1" => StoreReport(record, first, second),
             "WINDOWSSERVICINGFAILUREINFO" => ServicingReport(record, second),
             "RADAR_PRE_LEAK_64" or "RADAR_PRE_LEAK_32" => MemoryReport(record, first, second),
             "APPTERMFAILUREEVENT" => Make(record, Categories.Apps, "Application report",
-                "App termination failure report",
-                "Windows logged a failure related to ending an app. This report type does not identify which app was involved.",
-                "wer:apptermfailureevent", "App termination failure"),
+                storedApp is null ? "App termination failure report" : $"Windows reported a failure ending {storedApp}",
+                "Windows logged a failure related to ending an app.",
+                Identity("wer:apptermfailureevent", storedApp) ?? "wer:apptermfailureevent", storedApp ?? "App termination failure"),
             "CRASHPAD_LOG" => AppDiagnosticReport(record, first, second, Field(record, "P3"), fourth),
             _ => Make(record, Categories.Apps, "Application report",
                 $"Windows Error Reporting · {DisplayLabel(type) ?? "event 1001"}",
                 Describe("This report type has no plain-language translation yet.", ("Report type", DisplayLabel(type))),
                 Identity("wer", DisplayLabel(type)), DisplayLabel(type))
         };
+        return record.WerEvidence is { } metadata
+            ? incident with
+            {
+                Description = Describe(incident.Description, ("Application from matching Windows report", storedApp),
+                    ("Report created", metadata.Created.LocalDateTime.ToString("g")),
+                    ("Stored report attachment", metadata.HasDumpAttachment ? "Lists a diagnostic dump" : null))
+            }
+            : incident;
     }
 
     private static Incident LiveKernelReport(EventRecord record, string? value)
@@ -69,7 +75,9 @@ internal static partial class EventCatalog
                 _ => "Earlier graphics diagnostic reported"
             };
         return Make(record, category, kind, code is null ? title : $"{title} ({code})",
-            Describe(explanation, ("Diagnostic code", code), ("Approximate capture time", capture?.LocalDateTime.ToString("g"))),
+            Describe(explanation, ("Diagnostic code", code), ("Approximate capture time", capture?.LocalDateTime.ToString("g")),
+                ("Image named in local dump analysis", record.GraphicsEvidence?.Dump?.Image),
+                ("Process present in the dump", record.GraphicsEvidence?.Dump?.Process)),
             Identity("live-kernel", code),
             code is null ? "Kernel diagnostic" : $"{kind} ({code})");
     }
@@ -117,7 +125,10 @@ internal static partial class EventCatalog
             Describe(missingFiles
                     ? "Windows could not find the files needed to repair its system components."
                     : "Windows reported an unsuccessful operation on its system components.",
-                ("Error code", code), ("Windows reported", DisplayLabel(error))),
+                ("Error code", code), ("Windows reported", DisplayLabel(error)),
+                ("Matching CBS session", record.ServicingEvidence?.Session),
+                ("CBS error recorded", record.ServicingEvidence?.Timestamp.LocalDateTime.ToString("g")),
+                ("CBS package", record.ServicingEvidence?.Component)),
             Identity("windows-servicing", code), code is null ? "Windows servicing" : $"Windows servicing ({code})");
     }
 
@@ -138,10 +149,12 @@ internal static partial class EventCatalog
         var title = name is null ? "App diagnostic report" : $"Diagnostic report from {name}";
         if (atSignIn && name is not null)
             title = $"{name} failed to start at sign-in";
+        var code = HexCode(value);
         return Make(record, Categories.Apps, "Application report", title,
-            Describe(atSignIn ? "The app's reporter logged a launch failure during Windows sign-in."
+            Describe(atSignIn && code == "0x80070002" ? "The app's reporter says sign-in launch failed because a file was missing."
+                : atSignIn ? "The app's reporter logged a launch failure during Windows sign-in."
                     : "The app submitted its own diagnostic report.",
-                ("Version", DisplayLabel(version)), ("Reported operation", DisplayLabel(operation)), ("Error code", HexCode(value))),
+                ("Version", DisplayLabel(version)), ("Reported operation", DisplayLabel(operation)), ("Error code", code)),
             Identity("wer-app", name), name);
     }
 

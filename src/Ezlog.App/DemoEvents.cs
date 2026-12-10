@@ -37,7 +37,8 @@ internal static class DemoEvents
         AddDevice(1, -84, "demo-drive", "External drive");
 
         foreach (var seconds in new[] { -30, -40, -50 })
-            Add("System", "disk", 153, now.AddSeconds(seconds), ("DiskNumber", "2"));
+            Add("System", "disk", 153, now.AddSeconds(seconds), ("DiskNumber", "2"),
+                ("DeviceGuid", "{7e7b03d9-d61f-4106-afad-33c4baaf54f1}"));
 
         const string wlan = "Microsoft-Windows-WLAN-AutoConfig";
         const string adapter = "{a721808b-11c6-464a-9b46-c5a4cac74444}";

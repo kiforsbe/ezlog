@@ -60,5 +60,16 @@ internal static class GraphicsDiagnosisChecks
         if (IncidentAnalysis.Analyze([dxgi], [dxgi], range).SingleOrDefault() is not
             { Basis: CauseBasis.Corroborated, Title: "Possible internal graphics driver error" })
             throw new InvalidOperationException("A DXGI internal-driver error can corroborate an otherwise unexplained graphics capture.");
+
+        var endpoint = new EventRecord("System", "Microsoft-Windows-WHEA-Logger", 17, 1, 6, capture,
+            new Dictionary<string, string> { ["ValidBits"] = "0x9", ["PortType"] = "0", ["ClassCode"] = "0x030000" });
+        var hardware = IncidentBuilder.Build([unknown with { GraphicsEvidence = new(capture, [endpoint], null) }]).Single();
+        if (IncidentAnalysis.Analyze([hardware], [hardware], range).SingleOrDefault() is not
+            { Basis: CauseBasis.Timing, Title: "Possible PCIe communication error at a display adapter" })
+            throw new InvalidOperationException("A validated PCIe display endpoint supports a hardware timing clue.");
+        var bridge = endpoint with { Fields = new Dictionary<string, string>(endpoint.Fields) { ["PortType"] = "4" } };
+        var rootPort = IncidentBuilder.Build([unknown with { GraphicsEvidence = new(capture, [bridge], null) }]).Single();
+        if (IncidentAnalysis.Analyze([rootPort], [rootPort], range).Count != 0)
+            throw new InvalidOperationException("A root port does not identify a display endpoint.");
     }
 }

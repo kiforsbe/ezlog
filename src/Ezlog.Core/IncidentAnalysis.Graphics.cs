@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Ezlog.Core;
 
 public static partial class IncidentAnalysis
@@ -20,6 +22,8 @@ public static partial class IncidentAnalysis
         if (GraphicsAppError(record) is { } appError)
             return appError == "887A0020" ? "An app reported an internal graphics driver error"
                 : "An app failed with a graphics command error";
+        if (IsDisplayPcieError(record))
+            return "Windows corrected a PCIe error reported at a display adapter";
 
         return EventCatalog.Interpret(record).Title;
     }
@@ -37,6 +41,11 @@ public static partial class IncidentAnalysis
         var start = boundaries.Where(time => time < evidence.CaptureHint).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         var end = boundaries.Where(time => time >= captureEnd).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
         var nearby = evidence.Records.Where(record => record.Timestamp > start && record.Timestamp < end).ToArray();
+        if (evidence.Dump?.Image is { } image &&
+            image.ToLowerInvariant() is not ("dxgkrnl.sys" or "dxgmms2.sys" or "ntoskrnl.exe" or "watchdog.sys" or "unknown_image"))
+            yield return new($"Possible fault involving {image}", CauseBasis.Corroborated, SymptomArea.Display,
+                "The local debugger named this image in the matching graphics dump. It identifies where the failure surfaced.", item.Key, []);
+
         var nvidia = nearby.Where(record => NvidiaSignal(record) is not null).ToArray();
         if (nvidia.Length > 0)
             yield return new("Possible failure in the NVIDIA graphics path", CauseBasis.Corroborated, SymptomArea.Display,
@@ -57,6 +66,11 @@ public static partial class IncidentAnalysis
             yield return new("Possible problem with an app's graphics commands", CauseBasis.Timing, SymptomArea.App,
                 "A nearby app crash has a DirectX error associated with invalid graphics commands. The app might have contributed to the timeout or been affected by the same graphics interruption.", item.Key, [], commands);
 
+        var pcie = nearby.Where(IsDisplayPcieError).ToArray();
+        if (pcie.Length > 0)
+            yield return new("Possible PCIe communication error at a display adapter", CauseBasis.Timing, SymptomArea.Hardware,
+                "Windows corrected a PCI Express error that names a display endpoint around the original capture. The timing makes the graphics connection a lead, but does not identify a defective part.", item.Key, [], pcie);
+
         var before = nearby.Where(record => record.Timestamp < evidence.CaptureHint).ToArray();
         var wakes = before.Where(record => EventCatalog.Interpret(record).Kind is "Wake details" or "Resumed from sleep" or "Standby ended").ToArray();
         if (wakes.Length > 0)
@@ -68,6 +82,18 @@ public static partial class IncidentAnalysis
             yield return new("Possible system memory pressure", CauseBasis.Timing, SymptomArea.Memory,
                 "Windows reported low virtual memory in the two minutes before the capture minute. This is system memory pressure. The records do not show whether video memory was exhausted.", item.Key, [], pressure);
     }
+
+    private static bool IsDisplayPcieError(EventRecord record) =>
+        string.Equals(record.Channel, "System", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(record.Provider, "Microsoft-Windows-WHEA-Logger", StringComparison.OrdinalIgnoreCase) &&
+        record.Id == 17 && record.Version is 0 or 1 &&
+        EventCatalog.Field(record, "PortType") is "0" or "1" or "9" &&
+        ReadHex(EventCatalog.Field(record, "ValidBits"), out var flags) && (flags & 0x9) == 0x9 &&
+        ReadHex(EventCatalog.Field(record, "ClassCode"), out var deviceClass) && deviceClass >> 16 == 3;
+
+    private static bool ReadHex(string? value, out ulong parsed) =>
+        ulong.TryParse(value?.StartsWith("0x", StringComparison.OrdinalIgnoreCase) == true ? value.AsSpan(2) : value.AsSpan(),
+            NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out parsed);
 
     private static string? GraphicsAppError(EventRecord record)
     {

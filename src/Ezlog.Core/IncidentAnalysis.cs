@@ -15,7 +15,8 @@ public enum SymptomArea
     Storage,
     Network,
     Power,
-    Memory
+    Memory,
+    Hardware
 }
 
 public sealed record CauseFinding(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, int AffectedCount,
@@ -34,12 +35,18 @@ public static partial class IncidentAnalysis
         var candidates = incidents.OrderBy(item => item.Timestamp).ToArray();
         var signatures = candidates.Where(item => range.Contains(item.Timestamp) && FaultSignature(item) is not null)
             .ToLookup(item => FaultSignature(item)!, StringComparer.OrdinalIgnoreCase);
+        var memorySamples = selected.Any(item => item.Kind == "Possible memory leak") ? CommitSamples(candidates) : null;
         var observations = new List<Observation>();
         var start = 0;
         foreach (var target in selected.OrderBy(item => item.Timestamp))
         {
             observations.AddRange(GraphicsCauses(target));
             observations.AddRange(AppDeploymentCauses(target));
+            observations.AddRange(NetworkDeviceCauses(target));
+            observations.AddRange(PowerMemoryStorageCauses(target, incidents, range));
+            observations.AddRange(PrintAndProtectionCauses(target));
+            if (MemoryGrowth(target, memorySamples) is { } growth)
+                observations.Add(growth);
             if (DirectReason(target) is { } recorded)
                 observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, []));
 
@@ -124,8 +131,16 @@ public static partial class IncidentAnalysis
                 ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use."),
             "Update failed" when IsCode(EventCatalog.Field(primary, "errorCode"), "80073D02") =>
                 ("App files were in use", "Windows Update reported 0x80073D02. The update could not change the app package while its files or resources were in use."),
+            "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true &&
+                target.Records.Any(record => record.ServicingEvidence is not null) =>
+                ("Required repair files were unavailable", "The matching Windows Component-Based Servicing session also reported that it could not find the repair content. The session and package details are shown when recorded."),
             "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true =>
                 ("Required repair files were unavailable", "Windows servicing reported 0x800F0915 while trying to repair system components."),
+            "Application report" when EventCatalog.IsApplicationReport(primary) &&
+                string.Equals(EventCatalog.Field(primary, "EventName"), "crashpad_log", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(EventCatalog.Field(primary, "P3")?.Split('|', 2)[0], "OnLogonLaunchError", StringComparison.OrdinalIgnoreCase) &&
+                IsCode(EventCatalog.Field(primary, "P4"), "80070002") =>
+                ("An updater could not find a file at sign-in", "The app's reporter recorded 0x80070002 during a sign-in launch. It did not name the missing file."),
             "Disk operation retried" when IsCode(storageStatus, "C000009D") =>
                 ("The storage device was unreachable", "The disk event reported 0xC000009D. The controller could not reach the device. A disconnected device or interrupted storage path can produce this status."),
             "Disk operation retried" when IsCode(storageStatus, "C00000B5") =>
@@ -154,14 +169,6 @@ public static partial class IncidentAnalysis
                     ("Possible system memory pressure", "Windows reported low virtual memory within five minutes before the app failed. The memory event shows which processes were using the most committed memory."),
                 _ => null
             };
-        }
-
-        if (target.Category == Categories.Storage && target.EntityKey is not null &&
-            StringComparer.OrdinalIgnoreCase.Equals(target.EntityKey, context.EntityKey) &&
-            context.Kind is "Disk unexpectedly removed" or "Storage reset")
-        {
-            return ("Possible interruption on the same storage device",
-                "Windows recorded a removal or reset for the same storage identity within five minutes before this event.");
         }
 
         if (context.Kind is "Wake details" or "Resumed from sleep" or "Standby ended")
@@ -201,6 +208,7 @@ public static partial class IncidentAnalysis
         Categories.Network => SymptomArea.Network,
         Categories.Power => SymptomArea.Power,
         Categories.Memory => SymptomArea.Memory,
+        Categories.Hardware => SymptomArea.Hardware,
         _ => null
     };
 

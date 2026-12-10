@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.NetworkInformation;
 
 namespace Ezlog.Core;
 
@@ -7,14 +8,36 @@ internal static partial class EventCatalog
     private const string WlanProvider = "Microsoft-Windows-WLAN-AutoConfig";
     private const string NetworkProfileProvider = "Microsoft-Windows-NetworkProfile";
     private const string NcsiProvider = "Microsoft-Windows-NCSI";
+    private const string DnsProvider = "Microsoft-Windows-DNS-Client";
+    private const string DhcpProvider = "Microsoft-Windows-Dhcp-Client";
     private const string PnpProvider = "Microsoft-Windows-Kernel-PnP";
     private const string DeviceSetupProvider = "Microsoft-Windows-DeviceSetupManager";
     private const string UserModeDriverProvider = "Microsoft-Windows-DriverFrameworks-UserMode";
     internal const string DeviceSetupLog = DeviceSetupProvider + "/Admin";
+    internal const string DhcpLog = DhcpProvider + "/Admin";
     internal const string DeviceSoftwareInstalled = "Device software installed";
+    internal const string DhcpAddressUnavailable = "Could not get a network address";
+    internal const string DnsLookupTimeout = "DNS lookup timed out";
 
     private static Incident? NetworkEvent(EventRecord record)
     {
+        if (IsDnsTimeout(record))
+        {
+            var name = DisplayLabel(Field(record, "QueryName"));
+            return Make(record, Categories.Network, DnsLookupTimeout, TitleWithName(DnsLookupTimeout, name),
+                Describe("Windows waited for a reply from its configured DNS servers while looking up this name.",
+                    ("Name requested", name), ("Process ID at the time", record.Version == 1 ? Field(record, "ClientPID") : null)),
+                Identity("dns-name", name is "." ? name : name?.TrimEnd('.')), name);
+        }
+
+        if (IsDhcpFailure(record))
+        {
+            return Make(record, Categories.Network, DhcpAddressUnavailable, DhcpAddressUnavailable,
+                Describe("Windows could not get an IP address from the network and reported that it would retry.",
+                    ("Windows status code", Field(record, "StatusCode")), ("Adapter hardware address", DhcpMac(record))),
+                Identity("dhcp-adapter", DhcpMac(record)));
+        }
+
         if (record.Version != 0)
             return null;
 
@@ -24,8 +47,7 @@ internal static partial class EventCatalog
             return WiFiEvent(record);
         }
 
-        if (Equal(record.Channel, NetworkProfileProvider + "/Operational") && Equal(record.Provider, NetworkProfileProvider) &&
-            record.Id is 10000 or 10001)
+        if (IsProfileTransition(record))
         {
             var profile = DisplayLabel(Field(record, "Name", "Description"));
             var connected = record.Id == 10000;
@@ -35,7 +57,7 @@ internal static partial class EventCatalog
                 GuidIdentity("network-profile", Field(record, "Guid")), profile);
         }
 
-        if (Equal(record.Channel, NcsiProvider + "/Operational") && Equal(record.Provider, NcsiProvider) && record.Id == 4042)
+        if (IsNetworkReachability(record))
         {
             var identity = GuidIdentity("ncsi", Field(record, "InterfaceGuid"));
             var family = Field(record, "Family") switch
@@ -53,7 +75,110 @@ internal static partial class EventCatalog
                 identity, identity is null ? null : "Network interface");
         }
 
+        if (IsWlanStage(record) && record.Id is 11002 or 11006)
+        {
+            var (kind, summary) = record.Id == 11002
+                ? ("Wi-Fi association failed", "The adapter could not complete its initial connection to the wireless access point.")
+                : ("Wi-Fi security failed", "The connection could not complete its wireless security checks.");
+            var network = DisplayLabel(Field(record, "SSID"));
+            return Make(record, Categories.Network, kind, TitleWithName(kind, network),
+                Describe(summary, ("Reported reason", WlanStageReason(record)), ("Reason code", Field(record, "ReasonCode")),
+                    ("Access point status code", Field(record, "Dot11StatusCode")), ("Security error code", Field(record, "ErrorCode")),
+                    ("Adapter", DisplayLabel(Field(record, "Adapter")))),
+                GuidIdentity("wlan", Field(record, "DeviceGuid")), DisplayLabel(Field(record, "Adapter")));
+        }
+
         return null;
+    }
+
+    internal static bool IsWlanOutcome(EventRecord record) => IsWlanRecord(record) && record.Id is 8001 or 8002;
+
+    internal static bool IsWlanStage(EventRecord record) => IsWlanRecord(record) && record.Id is 11001 or 11002 or 11006;
+
+    private static bool IsWlanRecord(EventRecord record) => record.Version == 0 &&
+        Equal(record.Channel, WlanProvider + "/Operational") && Equal(record.Provider, WlanProvider);
+
+    internal static bool IsProfileTransition(EventRecord record) => IsProfileRecord(record) && record.Id is 10000 or 10001;
+
+    internal static bool IsProfileBridge(EventRecord record) => IsProfileRecord(record) && record.Id == 20002;
+
+    private static bool IsProfileRecord(EventRecord record) => record.Version == 0 &&
+        Equal(record.Channel, NetworkProfileProvider + "/Operational") && Equal(record.Provider, NetworkProfileProvider);
+
+    internal static bool IsNetworkReachability(EventRecord record) => record.Id == 4042 && record.Version == 0 &&
+        Equal(record.Channel, NcsiProvider + "/Operational") && Equal(record.Provider, NcsiProvider);
+
+    internal static bool IsDnsTimeout(EventRecord record) => record.Id == 1014 && record.Version is 0 or 1 &&
+        Equal(record.Channel, "System") && Equal(record.Provider, DnsProvider);
+
+    internal static bool IsDhcpFailure(EventRecord record) => record.Id == 1001 && record.Version == 0 &&
+        Equal(record.Channel, DhcpLog) && Equal(record.Provider, DhcpProvider);
+
+    internal static bool IsPnpDriverLoadFailure(EventRecord record) => record.Id == 219 && record.Version == 0 &&
+        Equal(record.Channel, "System") && Equal(record.Provider, PnpProvider);
+
+    internal static bool IsPnpStartOutcome(EventRecord record) => record.Id is 410 or 411 && record.Version == 0 &&
+        Equal(record.Channel, PnpProvider + "/Configuration") && Equal(record.Provider, PnpProvider);
+
+    internal static bool IsUmdfStartupRetry(EventRecord record) => record.Id == 10118 && record.Version == 1 &&
+        Equal(record.Channel, "System") && Equal(record.Provider, UserModeDriverProvider);
+
+    internal static bool IsUmdfInterruption(EventRecord record) => record.Id is 10110 or 10111 && record.Version == 1 &&
+        Equal(record.Channel, "System") && Equal(record.Provider, UserModeDriverProvider);
+
+    internal static bool IsUmdfReflectorLoadFailure(EventRecord record) => IsPnpDriverLoadFailure(record) &&
+        Equal(Field(record, "FailureName") ?? "", @"\Driver\WudfRd");
+
+    internal static Guid? NetworkGuid(EventRecord record, string field) =>
+        Guid.TryParse(Field(record, field), out var value) && value != Guid.Empty ? value : null;
+
+    internal static string? DhcpMac(EventRecord record) => Field(record, "HWLength") == "6"
+        ? NetworkMac(record, "HWAddress")
+        : null;
+
+    internal static string? NetworkMac(EventRecord record, string field) =>
+        PhysicalAddress.TryParse(Field(record, field), out var address) && address.GetAddressBytes() is { Length: 6 } bytes &&
+        (bytes[0] & 1) == 0 && bytes.Any(value => value != 0) ? address.ToString() : null;
+
+    internal static string? WlanStageReason(EventRecord record) =>
+        DisplayLabel(Field(record, record.Id == 11002 ? "FailureReason" : "ReasonText"));
+
+    private static string DescribeNetworkDeviceEvidence(IReadOnlyList<EventRecord> records, string description)
+    {
+        if (records.Count < 2)
+            return description;
+
+        var primary = records[0];
+        if (IsWlanOutcome(primary) && primary.Id == 8002)
+        {
+            foreach (var stage in records.Skip(1).Where(IsWlanStage))
+            {
+                var name = stage.Id == 11002 ? "Wireless association failed" : "Wireless security failed";
+                var reason = WlanStageReason(stage);
+                var text = reason is null ? name : $"{name} · {reason}";
+                var label = Field(primary, "FailureReason") is null ? "Reported reason" : "Connection stage";
+                description += $"{Environment.NewLine}{label}: {text}";
+            }
+        }
+        else if (IsProfileTransition(primary) && records.Skip(1).FirstOrDefault(IsProfileBridge) is { } mapping &&
+            NetworkGuid(mapping, "InterfaceGuid") is { } adapter)
+        {
+            description += $"{Environment.NewLine}Matched adapter: {adapter:D}";
+            if (records.Skip(1).Any(IsNetworkReachability))
+                description += $"{Environment.NewLine}Windows also updated its internet assessment for this adapter.";
+        }
+        else if (IsDhcpFailure(primary) && records.Skip(1).FirstOrDefault(IsWlanStage) is { } association &&
+            DisplayLabel(Field(association, "Adapter")) is { } name)
+        {
+            description += $"{Environment.NewLine}Matched adapter: {name}";
+        }
+        else if (IsUmdfInterruption(primary) && primary.Id == 10111 && records.Skip(1).FirstOrDefault(IsUmdfInterruption) is { } host &&
+            Field(host, "ExitCode") is { } exitCode)
+        {
+            description += $"{Environment.NewLine}Matching driver host exit code: {exitCode}";
+        }
+
+        return description;
     }
 
     private static Incident WiFiEvent(EventRecord record)
@@ -92,7 +217,7 @@ internal static partial class EventCatalog
                 return PnpConfiguration(record);
             }
 
-            if (Equal(record.Channel, "System") && record.Id == 219 && record.Version == 0)
+            if (IsPnpDriverLoadFailure(record))
             {
                 var device = Field(record, "DriverName");
                 var driver = DisplayLabel(Field(record, "FailureName"));
@@ -119,8 +244,7 @@ internal static partial class EventCatalog
                     ("Install duration", duration), ("Device instance", device)), Identity("pnp", device), name);
         }
 
-        if (Equal(record.Channel, "System") && Equal(record.Provider, UserModeDriverProvider) &&
-            record.Version == 1 && record.Id is 10110 or 10111)
+        if (IsUmdfInterruption(record))
         {
             return UserModeDriverEvent(record);
         }

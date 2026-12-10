@@ -28,6 +28,7 @@ public sealed record TimelineBurst(IReadOnlyList<Incident> Incidents)
     private static bool Continues(Incident newer, Incident older, TimeZoneInfo timeZone)
     {
         if (newer.Category != older.Category || newer.Kind != older.Kind ||
+            (newer.Category == Categories.Storage && newer.EntityKey is null && newer.EntityName is not null) ||
             !StringComparer.OrdinalIgnoreCase.Equals(newer.EntityKey, older.EntityKey) ||
             !StringComparer.OrdinalIgnoreCase.Equals(newer.Title, older.Title) ||
             newer.Timestamp - older.Timestamp > MaximumGap ||
