@@ -17,6 +17,8 @@ var checks = new (string Name, Action Run)[]
     ("Sleep, memory tests and device storage facts preserve independent evidence", PowerMemoryStorageChecks.Run),
     ("Memory growth needs several samples from one process instance", MemoryGrowthChecks.Run),
     ("Diagnostic export preserves scoped records, source limits and evidence references", DiagnosticBundleChecks.Run),
+    ("Cloud diagnostic evidence redacts private data and preserves cited provenance", DiagnosticCloudEvidenceChecks.Run),
+    ("OpenAI diagnostics require completed evidence-backed responses", DiagnosticResponsesChecks.Run),
     ("Evidence keys deduplicate only repeats from the same log generation", EvidenceKeys),
     ("Provider, channel and version identify the event schema", SchemaIdentity),
     ("Grouping honors stable device identity and scoped search", DeviceIdentity),

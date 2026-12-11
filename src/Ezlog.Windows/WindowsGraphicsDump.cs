@@ -45,10 +45,7 @@ internal sealed partial class WindowsGraphicsDump
             return (null, "Windows debugger locations are unavailable.");
 
         var debugger = Path.Combine(kits, "Windows Kits", "10", "Debuggers", "x64", "kd.exe");
-        var path = Path.Combine(windows, "LiveKernelReports", file.Split('-', 2)[0], file);
-        if (!attachments.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Any(line =>
-                line.Trim().Equals(path, StringComparison.OrdinalIgnoreCase) ||
-                line.Trim().Equals(@"\\?\" + path, StringComparison.OrdinalIgnoreCase)))
+        if (ResolvePath(windows, file, attachments) is not { } path)
             return (null, "The report did not reference this system's live-dump directory.");
 
         try
@@ -103,6 +100,16 @@ internal sealed partial class WindowsGraphicsDump
         {
             return (null, "The local debugger reached the graphics analysis time limit.");
         }
+    }
+
+    internal static string? ResolvePath(string windows, string file, string attachments)
+    {
+        if (windows.Length == 0)
+            return null;
+        var path = Path.Combine(windows, "LiveKernelReports", file.Split('-', 2)[0], file);
+        return attachments.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Any(line =>
+                line.Trim().Equals(path, StringComparison.OrdinalIgnoreCase) ||
+                line.Trim().Equals(@"\\?\" + path, StringComparison.OrdinalIgnoreCase)) ? path : null;
     }
 
     internal static GraphicsDumpEvidence? Parse(string output, string expectedCode)

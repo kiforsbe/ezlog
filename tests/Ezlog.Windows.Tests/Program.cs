@@ -4,6 +4,7 @@ using Ezlog.Windows.Tests;
 
 ServicingChecks.Run();
 ServicingChecks.CheckGraphicsDebuggerOutput();
+ChatGptConnectionChecks.Run();
 
 var usb = new UsbInterfaceState();
 var officeHeadset = new UsbDeviceIdentity("container-a", "USB headset", true);

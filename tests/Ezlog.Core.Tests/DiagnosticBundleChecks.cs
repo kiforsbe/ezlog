@@ -42,7 +42,12 @@ internal static class DiagnosticBundleChecks
         Check(single.Records.Single(item => item.Record == primary).Reference == reference,
             "evidence references remain stable across incident and series bundles");
         using var buffer = new MemoryStream();
-        bundle.WriteArchive(buffer);
+        bundle.WriteArchive(buffer, originalArtifacts:
+        [
+            new(reference, "Fixture diagnostic file", ".dmp", () => new MemoryStream([1, 2, 3])),
+            new(reference, "Unavailable fixture", ".dmp", () => throw new UnauthorizedAccessException()),
+            new("outside-scope", "Unrelated fixture", ".zip", () => throw new InvalidOperationException("Never open"))
+        ]);
         buffer.Position = 0;
         using var archive = new ZipArchive(buffer, ZipArchiveMode.Read);
         string Read(string path)
@@ -54,6 +59,9 @@ internal static class DiagnosticBundleChecks
         var manifest = Read("manifest.json");
         Check(manifest.Contains("Channel disabled", StringComparison.Ordinal) &&
             manifest.Contains("Driver inventory at collection", StringComparison.Ordinal), "limits and system context are included");
+        Check(manifest.Contains("Access denied", StringComparison.Ordinal) &&
+            archive.GetEntry("originals/001.dmp")?.Length == 3 && archive.Entries.Count(item => item.FullName.StartsWith("originals/")) == 1,
+            "available opted-in artifacts are exported and inaccessible or out-of-scope originals are omitted");
         using var log = JsonDocument.Parse(Read("logs/001.json"));
         var first = log.RootElement.EnumerateArray().Single(item => item.GetProperty("reference").GetString() == reference);
         Check(first.GetProperty("xml").GetString() == primary.Xml &&

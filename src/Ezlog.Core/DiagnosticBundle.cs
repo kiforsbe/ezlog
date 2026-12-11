@@ -6,6 +6,7 @@ using System.Text.Json;
 namespace Ezlog.Core;
 
 public sealed record DiagnosticRecord(string Reference, EventRecord Record);
+public sealed record DiagnosticOriginalArtifact(string Reference, string Description, string Extension, Func<Stream> OpenRead);
 
 public sealed class DiagnosticBundle
 {
@@ -90,9 +91,11 @@ public sealed class DiagnosticBundle
     internal static string ReferenceTo(EventRecord record) => "E-" +
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(record.Key)).AsSpan(0, 12));
 
-    public void WriteArchive(Stream destination, CancellationToken cancellationToken = default)
+    public void WriteArchive(Stream destination, CancellationToken cancellationToken = default,
+        IReadOnlyList<DiagnosticOriginalArtifact>? originalArtifacts = null)
     {
         using var archive = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true);
+        var originals = WriteOriginalArtifacts(archive, originalArtifacts ?? [], cancellationToken);
         var sources = Records.GroupBy(item => item.Record.Channel, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
             .Select((group, index) => (Channel: group.Key, Path: $"logs/{index + 1:D3}.json", Records: group.ToArray()))
@@ -133,9 +136,11 @@ public sealed class DiagnosticBundle
                 Logs = sources.Select(source => new { source.Channel, source.Path, Count = source.Records.Length,
                     WithoutXml = source.Records.Count(item => item.Record.Xml is null) }),
                 CbsExcerpts = cbs.Length > 0 ? "logs/cbs.txt" : null,
+                OriginalArtifactsRequested = originalArtifacts is not null,
+                OriginalArtifacts = originals,
                 Limits = new[] { "Context comes from loaded Windows event sources and records relevant to the selected incidents.",
                     "Nearby events were collected within five minutes in the same known boot, when available. Explicitly matched evidence can come from another time.",
-                    "This archive includes event XML where Windows supplied it. No original binary artifacts are included." }
+                    "This archive includes event XML where Windows supplied it. Original binary artifacts are included only when requested, supported, and readable." }
             }, ArchiveJson);
         }
 
@@ -172,6 +177,58 @@ public sealed class DiagnosticBundle
                 excerpts.WriteLine();
             }
         }
+    }
+
+    private IReadOnlyList<object> WriteOriginalArtifacts(ZipArchive archive, IReadOnlyList<DiagnosticOriginalArtifact> candidates,
+        CancellationToken cancellationToken)
+    {
+        const long maxOriginalBytes = 256L * 1024 * 1024;
+        var originalBytes = 0L;
+        var written = 0;
+        var allowed = Records.Select(item => item.Reference).ToHashSet(StringComparer.Ordinal);
+        var results = new List<object>();
+        foreach (var candidate in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!allowed.Contains(candidate.Reference) || candidate.Extension is not ".dmp")
+                continue;
+
+            var (input, failure) = OpenOriginal(candidate);
+            using (input)
+            {
+                var length = input?.Length ?? 0;
+                string? path = null;
+                if (input is not null && length <= maxOriginalBytes - originalBytes)
+                {
+                    path = $"originals/{++written:D3}{candidate.Extension}";
+                    using var target = archive.CreateEntry(path).Open();
+                    var buffer = new byte[81920];
+                    for (var remaining = length; remaining > 0;)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                        if (count == 0)
+                            throw new EndOfStreamException("The original artifact changed during export.");
+                        target.Write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                    originalBytes += length;
+                }
+                else if (input is not null)
+                {
+                    failure = "Archive limit of 256 MiB for original artifacts.";
+                }
+                results.Add(new { candidate.Reference, candidate.Description, Path = path, Limitation = failure });
+            }
+        }
+        return results;
+    }
+
+    private static (Stream? Input, string? Failure) OpenOriginal(DiagnosticOriginalArtifact candidate)
+    {
+        try { return (candidate.OpenRead(), null); }
+        catch (UnauthorizedAccessException) { return (null, "Access denied."); }
+        catch (IOException) { return (null, "Original file is missing or could not be opened."); }
     }
 
     private static object Describe(Incident item) => new

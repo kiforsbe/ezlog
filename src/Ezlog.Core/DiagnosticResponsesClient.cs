@@ -1,0 +1,443 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Ezlog.Core;
+
+public enum DiagnosticConnectionKind { ChatGptPlan, OpenAiApiKey }
+
+public enum DiagnosticResponseError
+{
+    Authentication, ModelUnavailable, RateLimited, Timeout, ServiceUnavailable, Rejected,
+    Refused, Incomplete, InvalidResult, TooLarge
+}
+
+public sealed class DiagnosticResponseException(DiagnosticResponseError error, string message) : Exception(message)
+{
+    public DiagnosticResponseError Error { get; } = error;
+}
+
+public sealed record DiagnosticModel(string Id, string DisplayName);
+
+public sealed record DiagnosticRankedCause(string Title, string Explanation, IReadOnlyList<string> EvidenceReferences);
+
+public sealed record DiagnosticAnalysisResult(string Observed, IReadOnlyList<DiagnosticRankedCause> RankedCauses,
+    string ConflictingEvidence, string Uncertainty, IReadOnlyList<string> NextChecks, string SeriesPattern,
+    bool InsufficientEvidence);
+
+public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, TimeSpan? timeout = null)
+{
+    public const int MaxEvidenceBytes = 512 * 1024;
+    private const int MaxStreamBytes = 1024 * 1024;
+    private const int MaxOutputBytes = 128 * 1024;
+    private static readonly Uri ModelsEndpoint = new("https://api.openai.com/v1/models");
+    private static readonly Uri ResponsesEndpoint = new("https://api.openai.com/v1/responses");
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly string[] SpecializedModels =
+        ["embedding", "audio", "realtime", "transcribe", "tts", "image", "search", "instruct", "moderation"];
+    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
+    private static readonly JsonElement ResponseFormat = JsonDocument.Parse("""
+        {"type":"json_schema","name":"ezlog_diagnostic_analysis","strict":true,"schema":{
+          "type":"object","additionalProperties":false,
+          "properties":{
+            "observed":{"type":"string"},
+            "rankedCauses":{"type":"array","items":{"type":"object","additionalProperties":false,
+              "properties":{"title":{"type":"string"},"explanation":{"type":"string"},
+                "evidenceReferences":{"type":"array","items":{"type":"string"}}},
+              "required":["title","explanation","evidenceReferences"]}},
+            "conflictingEvidence":{"type":"string"},
+            "uncertainty":{"type":"string"},
+            "nextChecks":{"type":"array","items":{"type":"string"}},
+            "seriesPattern":{"type":"string"},
+            "insufficientEvidence":{"type":"boolean"}},
+          "required":["observed","rankedCauses","conflictingEvidence","uncertainty","nextChecks","seriesPattern","insufficientEvidence"]}}
+        """).RootElement;
+
+    public async Task<IReadOnlyList<DiagnosticModel>> ListModelsAsync(DiagnosticConnectionKind connection,
+        string credential, CancellationToken token = default)
+    {
+        using var request = Request(HttpMethod.Get, ModelsEndpoint, connection, credential, "application/json");
+        return await CallAsync(request, connection, (stream, ct) => ReadModelsAsync(stream, connection, ct), token)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<DiagnosticAnalysisResult> AnalyzeAsync(DiagnosticConnectionKind connection, string credential,
+        string model, string evidenceJson, IReadOnlySet<string> allowedReferences, CancellationToken token = default)
+    {
+        if (!ValidModelId(model))
+            throw Failure(DiagnosticResponseError.ModelUnavailable, "Select a model available to this connection.");
+        if (evidenceJson.Length > MaxEvidenceBytes || Encoding.UTF8.GetByteCount(evidenceJson) > MaxEvidenceBytes)
+            throw Failure(DiagnosticResponseError.TooLarge, "The evidence is too large to send. Choose a smaller date range or export the analysis prompt.");
+        var references = new HashSet<string>(allowedReferences, StringComparer.Ordinal);
+        if (references.Count == 0)
+            throw Failure(DiagnosticResponseError.InvalidResult, "There are no evidence records to send for this selection.");
+
+        using var request = Request(HttpMethod.Post, ResponsesEndpoint, connection, credential, "text/event-stream");
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["store"] = false,
+            ["stream"] = true,
+            ["input"] = new[] { new { role = "user", content = evidenceJson } },
+            ["text"] = new { format = ResponseFormat },
+            ["instructions"] = DiagnosticBundle.AnalysisInstructions + "\n" + """
+                Use only the submitted evidence and quote its exact E- references. Every ranked cause needs at least one
+                supporting reference. Return at most six causes and eight checks. When evidence cannot support ranking,
+                set insufficientEvidence to true, leave rankedCauses empty, and explain what is missing. In the other case
+                set insufficientEvidence to false. Use plain text in each string. Limit each explanation to a short paragraph.
+                Only recommend checks a person can choose to perform. Never instruct the app to run commands or tools.
+                """
+        };
+        if (connection == DiagnosticConnectionKind.OpenAiApiKey)
+            body["max_output_tokens"] = 4096;
+        request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        return await CallAsync(request, connection, async (stream, ct) =>
+        {
+            var output = await ReadCompletedAsync(stream, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return ParseResult(output, references);
+        }, token).ConfigureAwait(false);
+    }
+
+    private static HttpRequestMessage Request(HttpMethod method, Uri endpoint, DiagnosticConnectionKind connection,
+        string credential, string mediaType)
+    {
+        if (connection is not (DiagnosticConnectionKind.ChatGptPlan or DiagnosticConnectionKind.OpenAiApiKey))
+            throw new ArgumentOutOfRangeException(nameof(connection));
+        if (string.IsNullOrEmpty(credential) || credential.Length > 16_384 || credential.Any(ch => ch <= ' ' || ch >= 127))
+            throw AuthenticationFailure(connection);
+
+        var request = new HttpRequestMessage(method, endpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
+        return request;
+    }
+
+    private async Task<T> CallAsync<T>(HttpRequestMessage request, DiagnosticConnectionKind connection,
+        Func<Stream, CancellationToken, Task<T>> read, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(90));
+        var requestToken = deadline.Token;
+        try
+        {
+            using var response = await (http ?? SharedHttp).SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                requestToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw StatusFailure(response.StatusCode, connection);
+            var receivedType = response.Content.Headers.ContentType?.MediaType;
+            if (!string.Equals(receivedType, request.Headers.Accept.Single().MediaType, StringComparison.OrdinalIgnoreCase))
+                throw Failure(DiagnosticResponseError.InvalidResult, "OpenAI returned an unexpected response format.");
+            if (response.Content.Headers.ContentLength > MaxStreamBytes)
+                throw ResponseTooLarge();
+            await using var stream = await response.Content.ReadAsStreamAsync(requestToken).ConfigureAwait(false);
+            return await read(stream, requestToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw Failure(DiagnosticResponseError.Timeout, "OpenAI did not finish in time. Try again or export the analysis prompt.");
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or DecoderFallbackException or EncoderFallbackException)
+        {
+            throw Failure(DiagnosticResponseError.InvalidResult, "OpenAI returned an invalid diagnostic response.");
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        {
+            throw Failure(DiagnosticResponseError.ServiceUnavailable, "The connection to OpenAI was interrupted. Try again or export the analysis prompt.");
+        }
+    }
+
+    private static DiagnosticResponseException StatusFailure(HttpStatusCode status, DiagnosticConnectionKind connection) =>
+        (int)status switch
+        {
+            401 or 403 => AuthenticationFailure(connection),
+            404 => Failure(DiagnosticResponseError.ModelUnavailable, "The requested OpenAI model or endpoint is unavailable to this connection. Refresh the model list."),
+            408 or 504 => Failure(DiagnosticResponseError.Timeout, "OpenAI timed out. Try again or export the analysis prompt."),
+            413 => Failure(DiagnosticResponseError.TooLarge, "OpenAI could not accept this much evidence. Choose a smaller date range."),
+            429 => RateFailure(connection),
+            >= 500 => Failure(DiagnosticResponseError.ServiceUnavailable, "OpenAI is temporarily unavailable."),
+            _ => Failure(DiagnosticResponseError.Rejected, $"OpenAI rejected the request (HTTP {(int)status}). Refresh the model list or export the analysis prompt.")
+        };
+
+    private static DiagnosticResponseException AuthenticationFailure(DiagnosticConnectionKind connection) =>
+        Failure(DiagnosticResponseError.Authentication, connection == DiagnosticConnectionKind.ChatGptPlan
+            ? "OpenAI did not authorize this ChatGPT connection. Sign in again and check account or workspace access."
+            : "OpenAI did not authorize this API key. Check that the key and project allow model access.");
+
+    private static DiagnosticResponseException RateFailure(DiagnosticConnectionKind connection) =>
+        Failure(DiagnosticResponseError.RateLimited, connection == DiagnosticConnectionKind.ChatGptPlan
+            ? "This ChatGPT account has reached a request or plan usage limit. Try again later."
+            : "This OpenAI API connection has reached a request, credit, or project spending limit.");
+
+    private static async Task<IReadOnlyList<DiagnosticModel>> ReadModelsAsync(Stream stream,
+        DiagnosticConnectionKind connection, CancellationToken token)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxStreamBytes)
+                throw ResponseTooLarge();
+            buffer.Write(chunk, 0, read);
+        }
+
+        using var json = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+        var plan = connection == DiagnosticConnectionKind.ChatGptPlan;
+        var result = new List<DiagnosticModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in json.RootElement.GetProperty(plan ? "models" : "data").EnumerateArray())
+        {
+            var id = StringOf(item, plan ? "slug" : "id");
+            if (!ValidModelId(id) || (plan ? StringOf(item, "visibility") != "list" : !TextResponseModel(id!)) || !seen.Add(id!))
+                continue;
+
+            var label = plan ? StringOf(item, "display_name") : id;
+            result.Add(new(id!, !string.IsNullOrWhiteSpace(label) && label.Length <= 160 && !label.Any(char.IsControl) ? label : id!));
+        }
+
+        return result.AsReadOnly();
+    }
+
+    private static bool ValidModelId(string? model) => model is { Length: > 0 and <= 200 } &&
+        model.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or ':');
+
+    private static bool TextResponseModel(string id)
+    {
+        // API-key catalogs list IDs without modality or schema support metadata.
+        var model = id.StartsWith("ft:", StringComparison.Ordinal) ? id.Split(':', 3)[1] : id;
+        if (SpecializedModels.Any(specialty => model.Contains(specialty, StringComparison.Ordinal)))
+            return false;
+        if (model.StartsWith("gpt-4o-20", StringComparison.Ordinal))
+            return string.CompareOrdinal(model, "gpt-4o-2024-08-06") >= 0;
+        if (ReasoningModelName().IsMatch(model))
+            return !model.StartsWith("o1-mini", StringComparison.Ordinal) && !model.StartsWith("o1-preview", StringComparison.Ordinal);
+        return model == "gpt-4o" || model.StartsWith("gpt-4o-mini", StringComparison.Ordinal) ||
+            model.StartsWith("gpt-4.1", StringComparison.Ordinal) || NewGptModelName().IsMatch(model);
+    }
+
+    private static async Task<string> ReadCompletedAsync(Stream stream, CancellationToken token)
+    {
+        // Frame bytes before decoding so comments and lines without a newline still count toward the limit.
+        using var line = new MemoryStream();
+        var frame = new StringBuilder();
+        var partial = new StringBuilder();
+        (int Output, int Content)? textPosition = null;
+        var partialBytes = 0;
+        var chunk = new byte[8192];
+        var total = 0;
+        var previousCr = false;
+        var firstLine = true;
+        int read;
+        while ((read = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            if (total > MaxStreamBytes)
+                throw ResponseTooLarge();
+            for (var index = 0; index < read; index++)
+            {
+                var b = chunk[index];
+                if (b == (byte)'\n' && previousCr)
+                {
+                    previousCr = false;
+                    continue;
+                }
+
+                previousCr = b == (byte)'\r';
+                if (b is not ((byte)'\n' or (byte)'\r'))
+                {
+                    line.WriteByte(b);
+                    continue;
+                }
+
+                var value = StrictUtf8.GetString(line.GetBuffer(), 0, (int)line.Length);
+                line.SetLength(0);
+                if (firstLine)
+                {
+                    firstLine = false;
+                    value = value.TrimStart('\uFEFF');
+                }
+
+                if (value.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (frame.Length > 0)
+                        frame.Append('\n');
+                    frame.Append(value.AsSpan(value.Length > 5 && value[5] == ' ' ? 6 : 5));
+                }
+                else if (value.Length == 0 && frame.Length > 0)
+                {
+                    var completed = ReadEvent(frame.ToString(), partial, ref partialBytes, ref textPosition);
+                    frame.Clear();
+                    if (completed is not null)
+                        return completed;
+                }
+            }
+        }
+
+        throw Incomplete();
+    }
+
+    private static string? ReadEvent(string frame, StringBuilder partial, ref int partialBytes,
+        ref (int Output, int Content)? textPosition)
+    {
+        if (frame == "[DONE]")
+            throw Incomplete();
+        using var json = JsonDocument.Parse(frame);
+        var item = json.RootElement;
+        var type = item.GetProperty("type").GetString();
+        switch (type)
+        {
+            case "response.refusal.delta" or "response.refusal.done":
+                throw Refused();
+            case "response.incomplete":
+                throw Incomplete();
+            case "response.failed" or "error":
+                throw StreamingFailure(item);
+            case "response.output_text.delta":
+            {
+                var position = (item.GetProperty("output_index").GetInt32(), item.GetProperty("content_index").GetInt32());
+                textPosition ??= position;
+                if (position != textPosition)
+                    throw InvalidResult();
+                var delta = item.GetProperty("delta").GetString() ?? throw InvalidResult();
+                partialBytes += StrictUtf8.GetByteCount(delta);
+                if (partialBytes > MaxOutputBytes)
+                    throw ResponseTooLarge();
+                partial.Append(delta);
+                break;
+            }
+            case "response.completed":
+            {
+                var response = item.GetProperty("response");
+                if (StringOf(response, "status") != "completed" || HasValue(response, "error") || HasValue(response, "incomplete_details"))
+                    throw Incomplete();
+                return CompletedOutput(response) ?? (partial.Length > 0 ? partial.ToString() : throw InvalidResult());
+            }
+        }
+
+        return null;
+    }
+
+    private static string? CompletedOutput(JsonElement response)
+    {
+        if (!response.TryGetProperty("output", out var output))
+            return null;
+        string? text = null;
+        foreach (var item in output.EnumerateArray())
+        {
+            if (StringOf(item, "type") == "reasoning")
+                continue;
+            if (StringOf(item, "type") != "message" || StringOf(item, "role") != "assistant")
+                throw InvalidResult();
+            if (StringOf(item, "status") is { } status && status != "completed")
+                throw Incomplete();
+            foreach (var part in item.GetProperty("content").EnumerateArray())
+            {
+                if (StringOf(part, "type") == "refusal")
+                    throw Refused();
+                if (StringOf(part, "type") != "output_text" || text is not null)
+                    throw InvalidResult();
+                text = part.GetProperty("text").GetString() ?? throw InvalidResult();
+            }
+        }
+
+        if (text is not null && StrictUtf8.GetByteCount(text) > MaxOutputBytes)
+            throw ResponseTooLarge();
+        return text;
+    }
+
+    private static DiagnosticResponseException StreamingFailure(JsonElement item)
+    {
+        var code = StringOf(item, "code");
+        if (item.TryGetProperty("response", out var response) && response.ValueKind == JsonValueKind.Object)
+            item = response;
+        if (item.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+            code ??= StringOf(error, "code");
+
+        return code switch
+        {
+            "subscription_sharing_usage_limit_exceeded" => RateFailure(DiagnosticConnectionKind.ChatGptPlan),
+            "rate_limit_exceeded" or "slow_down" => Failure(DiagnosticResponseError.RateLimited, "OpenAI reached a request limit. Try again later."),
+            "invalid_api_key" or "invalid_token" or "authentication_error" or "token_expired" =>
+                Failure(DiagnosticResponseError.Authentication, "OpenAI rejected the configured connection. Sign in or update its credential."),
+            "context_length_exceeded" => Failure(DiagnosticResponseError.TooLarge, "The selected model's context limit was exceeded. Choose a smaller date range."),
+            "model_not_found" => Failure(DiagnosticResponseError.ModelUnavailable, "The selected model is unavailable to this connection. Refresh the model list."),
+            _ => Failure(DiagnosticResponseError.ServiceUnavailable, "OpenAI failed to complete the analysis. Try again or export the analysis prompt.")
+        };
+    }
+
+    private static DiagnosticAnalysisResult ParseResult(string output, IReadOnlySet<string> evidence)
+    {
+        using var json = JsonDocument.Parse(output);
+        var result = json.RootElement;
+        var observed = ReadText(result.GetProperty("observed"), 3000, evidence);
+        var conflicts = ReadText(result.GetProperty("conflictingEvidence"), 3000, evidence);
+        var uncertainty = ReadText(result.GetProperty("uncertainty"), 3000, evidence);
+        var series = ReadText(result.GetProperty("seriesPattern"), 3000, evidence);
+        var insufficient = result.GetProperty("insufficientEvidence").GetBoolean();
+        var causes = result.GetProperty("rankedCauses");
+        var checks = result.GetProperty("nextChecks");
+        if (causes.GetArrayLength() > 6 || (causes.GetArrayLength() == 0) != insufficient || checks.GetArrayLength() is < 1 or > 8)
+            throw InvalidResult();
+
+        var ranked = new List<DiagnosticRankedCause>();
+        foreach (var cause in causes.EnumerateArray())
+        {
+            var references = cause.GetProperty("evidenceReferences");
+            if (references.GetArrayLength() is < 1 or > 24)
+                throw InvalidResult();
+            var ids = references.EnumerateArray().Select(reference => reference.GetString()).ToArray();
+            if (ids.Any(id => id is null || !evidence.Contains(id)))
+                throw InvalidResult();
+            ranked.Add(new(ReadText(cause.GetProperty("title"), 180, evidence),
+                ReadText(cause.GetProperty("explanation"), 3000, evidence),
+                Array.AsReadOnly(ids.OfType<string>().Distinct(StringComparer.Ordinal).ToArray())));
+        }
+
+        return new(observed, ranked.AsReadOnly(), conflicts, uncertainty,
+            Array.AsReadOnly(checks.EnumerateArray().Select(check => ReadText(check, 800, evidence)).ToArray()), series, insufficient);
+    }
+
+    private static string ReadText(JsonElement value, int limit, IReadOnlySet<string> evidence)
+    {
+        var result = value.GetString();
+        if (string.IsNullOrWhiteSpace(result) || result.Length > limit ||
+            EvidenceReference().Matches(result).Any(match => !evidence.Contains(match.Value)))
+            throw InvalidResult();
+        return result.Trim();
+    }
+
+    private static string? StringOf(JsonElement value, string name) =>
+        value.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
+    private static bool HasValue(JsonElement value, string name) =>
+        value.TryGetProperty(name, out var property) && property.ValueKind is not JsonValueKind.Null;
+
+    private static DiagnosticResponseException Failure(DiagnosticResponseError kind, string message) => new(kind, message);
+
+    private static DiagnosticResponseException Refused() => Failure(DiagnosticResponseError.Refused, "The selected model declined this analysis. The local findings and export are still available.");
+
+    private static DiagnosticResponseException Incomplete() => Failure(DiagnosticResponseError.Incomplete, "OpenAI returned an incomplete analysis. Partial findings were discarded.");
+
+    private static DiagnosticResponseException InvalidResult() => Failure(DiagnosticResponseError.InvalidResult, "OpenAI returned an invalid result or cited evidence outside this selection.");
+
+    private static DiagnosticResponseException ResponseTooLarge() => Failure(DiagnosticResponseError.TooLarge, "The OpenAI response exceeded the size limit.");
+
+    [GeneratedRegex(@"^o[0-9]+(?:-|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ReasoningModelName();
+
+    [GeneratedRegex(@"^gpt-(?:[5-9]|[1-9][0-9]+)(?:[.\-]|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex NewGptModelName();
+
+    [GeneratedRegex(@"\bE-[A-F0-9]{24}\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex EvidenceReference();
+}

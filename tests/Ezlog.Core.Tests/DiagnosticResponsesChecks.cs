@@ -1,0 +1,197 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Ezlog.Core;
+
+internal static class DiagnosticResponsesChecks
+{
+    private const string Evidence = "E-00112233445566778899AABB";
+    private const string Token = "oauth-fixture";
+    private const string Key = "sk-test-fixture";
+    private static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal) { Evidence };
+
+    internal static void Run() => RunAsync().GetAwaiter().GetResult();
+
+    private static async Task RunAsync()
+    {
+        const string model = "gpt-fixture";
+        var catalogHandler = new Reply(async (request, token) =>
+        {
+            await Task.Yield();
+            Check(request.RequestUri == new Uri("https://api.openai.com/v1/models") && request.Method == HttpMethod.Get,
+                "model discovery uses the public account models endpoint");
+            Check(request.Headers.Authorization?.Parameter == Token, "model discovery uses the selected account token");
+            return Json("""
+                {"models":[{"slug":"hidden","visibility":"hidden","display_name":"Hidden"},
+                    {"slug":"gpt-fixture","visibility":"list","display_name":"Fixture model"}]}
+                """);
+        });
+        using (var http = new HttpClient(catalogHandler))
+        {
+            var models = await new DiagnosticResponsesClient(http).ListModelsAsync(DiagnosticConnectionKind.ChatGptPlan, Token);
+            Check(models is [{ Id: model, DisplayName: "Fixture model" }], "only account-visible ChatGPT models are shown");
+        }
+
+        using (var http = new HttpClient(new Reply((_, _) => Task.FromResult(Json("""
+                   {"object":"list","data":[{"id":"gpt-4o-mini"},{"id":"text-embedding-3-small"},
+                    {"id":"gpt-3.5-turbo"},{"id":"gpt-4o-2024-05-13"},{"id":"gpt-4o-mini-tts"}]}
+                   """)))))
+        {
+            var models = await new DiagnosticResponsesClient(http).ListModelsAsync(DiagnosticConnectionKind.OpenAiApiKey, Key);
+            Check(models is [{ Id: "gpt-4o-mini" }], "API-key discovery parses its own catalog and omits embedding models");
+        }
+
+        var output = Report(Evidence);
+        var successful = new Reply(async (request, token) =>
+        {
+            Check(request.RequestUri == new Uri("https://api.openai.com/v1/responses") && request.Method == HttpMethod.Post,
+                "analysis uses only the public Responses endpoint");
+            Check(request.Headers.Authorization?.Parameter == Token, "analysis uses the selected token");
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var root = body.RootElement;
+            Check(root.GetProperty("model").GetString() == model && !root.GetProperty("store").GetBoolean() &&
+                root.GetProperty("stream").GetBoolean(), "ChatGPT uses streaming inference without response storage");
+            Check(root.GetProperty("input").ValueKind == JsonValueKind.Array && !root.TryGetProperty("max_output_tokens", out _) &&
+                !root.TryGetProperty("tools", out _) && root.GetProperty("text").GetProperty("format").GetProperty("strict").GetBoolean(),
+                "the ChatGPT request uses the documented input shape and requests structured output without tools");
+            return Sse(Delta(output[..30]) + Delta(output[30..]) + Completed());
+        });
+        using (var http = new HttpClient(successful))
+        {
+            var result = await Analyze(new DiagnosticResponsesClient(http));
+            Check(result.RankedCauses is [{ EvidenceReferences: [Evidence] }] && result.NextChecks.Count == 1,
+                "a completed validated delta stream returns its ranked record-backed cause");
+        }
+
+        var api = new Reply(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Check(request.Headers.Authorization?.Parameter == Key &&
+                body.RootElement.GetProperty("max_output_tokens").GetInt32() > 0,
+                "API-key analysis explicitly uses its separate credential and output limit");
+            return Sse(Completed(Report(null)));
+        });
+        using (var http = new HttpClient(api))
+        {
+            var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.OpenAiApiKey, Key,
+                model, "{}", Allowed);
+            Check(result.InsufficientEvidence && result.RankedCauses.Count == 0, "an honest insufficient-evidence result is preserved");
+        }
+
+        await Reject(Sse(Delta(output)), DiagnosticResponseError.Incomplete);
+        await Reject(Sse(Delta(output) + "data: [DONE]\n\n"), DiagnosticResponseError.Incomplete);
+        await Reject(Sse(Completed(Report("E-00112233445566778899AABC"))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed(Report(Evidence).Replace($"\"{Evidence}\"", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed(Report(Evidence).Replace("A concrete check", "Follow E-00112233445566778899AABC", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed(Report(Evidence).Replace("\"A concrete check\"", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Frame(new { type = "response.refusal.delta", delta = "Private refusal" }) + Completed(output)), DiagnosticResponseError.Refused);
+        await Reject(Sse(Frame(new { type = "response.completed", response = new { status = "completed", output = new[]
+        {
+            new { type = "message", role = "assistant", content = new[] { new { type = "refusal", refusal = "Private refusal" } } }
+        } } })), DiagnosticResponseError.Refused);
+        await Reject(Sse(Completed(output).Replace("\"completed\"", "\"incomplete\"", StringComparison.Ordinal)), DiagnosticResponseError.Incomplete);
+        await Reject(Sse(Frame(new { type = "response.failed", response = new { error = new { code = "subscription_sharing_usage_limit_exceeded", message = "private error" } } })), DiagnosticResponseError.RateLimited);
+        var overlongStream = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new NonSeekableResponse(Encoding.UTF8.GetBytes(":" + new string('a', 1_100_000))))
+        };
+        overlongStream.Content.Headers.ContentType = new("text/event-stream");
+        await Reject(overlongStream, DiagnosticResponseError.TooLarge);
+        await Reject(Json("{\"error\":{\"message\":\"private error\"}}", HttpStatusCode.Unauthorized), DiagnosticResponseError.Authentication);
+
+        using var waiting = new HttpClient(new Reply(async (_, token) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return Sse(Completed(output));
+        }));
+        await RejectCore(() => Analyze(new DiagnosticResponsesClient(waiting, TimeSpan.FromMilliseconds(20))), DiagnosticResponseError.Timeout);
+        using var cancelled = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+        try
+        {
+            await Analyze(new DiagnosticResponsesClient(waiting), cancelled.Token);
+            throw new InvalidOperationException("the caller's cancellation was ignored");
+        }
+        catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
+
+        async Task<DiagnosticAnalysisResult> Analyze(DiagnosticResponsesClient client, CancellationToken token = default) =>
+            await client.AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token, model, "{}", Allowed, token);
+
+        async Task Reject(HttpResponseMessage response, DiagnosticResponseError expected)
+        {
+            var handler = new Reply((_, _) => Task.FromResult(response));
+            using var http = new HttpClient(handler);
+            await RejectCore(() => Analyze(new DiagnosticResponsesClient(http)), expected);
+            Check(handler.Count == 1, "service failure must never retry on another credential or connection");
+        }
+    }
+
+    private static async Task RejectCore(Func<Task<DiagnosticAnalysisResult>> analyze, DiagnosticResponseError expected)
+    {
+        try
+        {
+            await analyze();
+            throw new InvalidOperationException($"expected {expected}");
+        }
+        catch (DiagnosticResponseException error)
+        {
+            Check(error.Error == expected, $"expected {expected}, got {error.Error}");
+            Check(!error.Message.Contains("private", StringComparison.OrdinalIgnoreCase), "the service error body was exposed");
+        }
+    }
+
+    private static string Report(string? reference) => JsonSerializer.Serialize(new
+    {
+        observed = "Windows recorded a test event.",
+        rankedCauses = reference is null ? [] : new[]
+        {
+            new { title = "Possible driver timeout", explanation = "The supporting event describes the timeout.", evidenceReferences = new[] { reference } }
+        },
+        conflictingEvidence = "None recorded.",
+        uncertainty = "The initiating component is unknown.",
+        nextChecks = new[] { "A concrete check" },
+        seriesPattern = "One occurrence.",
+        insufficientEvidence = reference is null
+    });
+
+    private static string Delta(string text) => Frame(new { type = "response.output_text.delta", output_index = 0, content_index = 0, delta = text });
+
+    private static string Completed(string? text = null) => Frame(new
+    {
+        type = "response.completed",
+        response = new
+        {
+            status = "completed", error = (object?)null, incomplete_details = (object?)null,
+            output = text is null ? [] : new[] { new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text } } } }
+        }
+    });
+
+    private static string Frame(object value) => "event: response\r\ndata: " + JsonSerializer.Serialize(value) + "\r\n\r\n";
+
+    private static HttpResponseMessage Json(string content, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage Sse(string content) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(content, Encoding.UTF8, "text/event-stream") };
+
+    private static void Check(bool success, string detail)
+    {
+        if (!success)
+            throw new InvalidOperationException(detail);
+    }
+
+    private sealed class Reply(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        internal int Count { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Count++;
+            return send(request, cancellationToken);
+        }
+    }
+
+    private sealed class NonSeekableResponse(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+    }
+}

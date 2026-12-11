@@ -4,7 +4,8 @@ param(
     [string] $DotNet = 'dotnet.exe',
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
-    [switch] $Live
+    [switch] $Live,
+    [switch] $SaveArchive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +64,75 @@ function Select-Control($element) {
     throw 'The target exposes neither Select nor Invoke through UI Automation.'
 }
 
+function Test-DiagnosticArchive([string] $expectedKind, [int] $expectedCount, [string] $channel, [int] $expectedId) {
+    $null = Wait-For 'the archive export dialog' {
+        $preview = Find-Control 'Export diagnostic prompt'
+        if ($preview) { return $preview }
+        $export = Find-Control 'Export analysis prompt'
+        if ($export) { Select-Control $export }
+    }
+    Select-Control (Wait-For 'choose archive filename' { Find-Control '^Choose file' -Regex })
+    $fileDialog = Wait-For 'Windows Save As dialog' { Find-Control 'Save As' }
+    $nameBox = Wait-For 'archive filename edit field' {
+        $hostCondition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'FileNameControlHost')
+        $nameHost = $fileDialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $hostCondition)
+        $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1001')
+        if ($nameHost) { $nameHost.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nameCondition) }
+    }
+    $archivePath = Join-Path ([System.IO.Path]::GetTempPath()) ('ezlog-verified-' + [guid]::NewGuid().ToString('N') + '.zip')
+    try {
+        if (!('EzlogPickerSmoke' -as [type])) { Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EzlogPickerSmoke {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, string lParam,
+        uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}
+'@
+        }
+        $result = [IntPtr]::Zero
+        $handle = [IntPtr] $nameBox.Current.NativeWindowHandle
+        if ($handle -eq [IntPtr]::Zero -or
+                [EzlogPickerSmoke]::SendMessageTimeout($handle, 0x000C, [IntPtr]::Zero, $archivePath, 2, 2000, [ref] $result) -eq [IntPtr]::Zero -or
+                $result -eq [IntPtr]::Zero) {
+            throw 'The Windows save dialog filename could not be set.'
+        }
+        $dialogHandle = [IntPtr] $fileDialog.Current.NativeWindowHandle
+        if ($dialogHandle -eq [IntPtr]::Zero -or
+                ![EzlogPickerSmoke]::PostMessage($dialogHandle, 0x0111, [IntPtr] 1, [IntPtr]::Zero)) {
+            throw 'The Windows save dialog could not submit the archive path.'
+        }
+        $null = Wait-For 'archive written by the app' { if (Test-Path -LiteralPath $archivePath) { Get-Item -LiteralPath $archivePath } }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+        try {
+            $reader = [System.IO.StreamReader]::new($zip.GetEntry('manifest.json').Open())
+            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($manifest.selected.Count -ne $expectedCount -or ($manifest.selected | Where-Object kind -ne $expectedKind)) {
+                throw "Expected the ZIP to contain $expectedCount selected $expectedKind incidents."
+            }
+            $promptEntry = $zip.GetEntry('prompt.md')
+            $reference = $manifest.selected[0].evidence[0]
+            $source = $manifest.logs | Where-Object channel -eq $channel | Select-Object -First 1
+            $reader = [System.IO.StreamReader]::new($zip.GetEntry($source.path).Open())
+            try { $records = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($null -eq $promptEntry -or $promptEntry.Length -eq 0 -or !($records | Where-Object { $_.reference -eq $reference -and $_.id -eq $expectedId })) {
+                throw 'The extracted prompt or cited original Windows record is missing.'
+            }
+        }
+        finally { $zip.Dispose() }
+        Select-Control (Wait-For 'the saved archive confirmation' { Find-Control 'Close' })
+        $null = Wait-For 'the saved archive confirmation to close' { if (!(Find-Control 'Diagnostic export saved')) { $true } }
+        Write-Output "Native ZIP verification passed for $expectedCount selected $expectedKind incident(s) and the cited Windows record."
+    }
+    finally { if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath } }
+}
+
 $hostPath = (Get-Command $DotNet -CommandType Application).Source
 $env:DOTNET_ROOT = Split-Path -Parent $hostPath
 $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
@@ -105,8 +175,16 @@ try {
         Find-Control '^An operation on Disk 2 did not complete on the first attempt' -Regex
     }
     $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
-    Select-Control (Wait-For 'incident prompt export' { Find-Control 'Export analysis prompt' })
-    $null = Wait-For 'the incident export preview' { Find-Control '^1 selected incident \u00B7 \d+ evidence records?$' -Regex }
+    Select-Control (Wait-For 'one-click analysis from Timeline' { Find-Control 'Analyze with ChatGPT' })
+    $null = Wait-For 'the ChatGPT connection setup' { Find-Control 'Continue with ChatGPT' }
+    Select-Control (Wait-For 'cancel connection setup' { Find-Control 'Cancel' })
+    $null = Wait-For 'connection setup to close' { if (!(Find-Control 'Continue with ChatGPT')) { $true } }
+    $null = Wait-For 'the incident export preview' {
+        $preview = Find-Control '^1 selected incident \u00B7 \d+ evidence records?$' -Regex
+        if ($preview) { return $preview }
+        $export = Find-Control 'Export analysis prompt'
+        if ($export -and !(Find-Control 'Export diagnostic prompt')) { Select-Control $export }
+    }
     Select-Control (Find-Control 'Cancel')
     Select-Control (Find-Control "Collapse 3 events: $diskTitle")
     $null = Wait-For 'the disk retry group collapsed again' { Find-Control "Expand 3 events: $diskTitle" }
@@ -122,10 +200,21 @@ try {
     Select-Control (Wait-For 'the apps disclosure' { Find-Control '^Expand App(s| crashes)$' -Regex })
     Select-Control (Wait-For 'the Photo Editor contributor' { Find-Control '^Photo Editor(,.*)?$' -Regex })
     $null = Wait-For 'the seven-crash synthesis' { Find-Control '^7 (crashes|events|occurrences).*' -Regex }
-    Select-Control (Wait-For 'series prompt export' { Find-Control 'Export analysis prompt' })
-    $null = Wait-For 'the series export preview' { Find-Control '^7 selected incidents \u00B7 \d+ evidence records?$' -Regex }
+    $null = Wait-For 'one-click analysis from Statistics' { Find-Control 'Analyze with ChatGPT' }
+    Select-Control (Wait-For 'analysis options' { Find-Control 'Analysis options' })
+    Select-Control (Wait-For 'preview shared evidence' { Find-Control 'Preview shared evidence' })
+    $null = Wait-For 'the review for the selected series' { Find-Control '^7 selected incidents \u00B7 \d+ evidence records? to share$' -Regex }
+    Select-Control (Wait-For 'close sharing review' { Find-Control 'Close' })
+    $null = Wait-For 'sharing review to close' { if (!(Find-Control 'Review shared evidence')) { $true } }
+    $null = Wait-For 'the series export preview' {
+        $preview = Find-Control '^7 selected incidents \u00B7 \d+ evidence records?$' -Regex
+        if ($preview) { return $preview }
+        $export = Find-Control 'Export analysis prompt'
+        if ($export -and !(Find-Control 'Export diagnostic prompt')) { Select-Control $export }
+    }
     Select-Control (Find-Control 'Cancel')
     $null = Wait-For 'the nearby graphics recovery' { Find-Control 'Graphics driver recovery' -Regex }
+    if ($SaveArchive) { Test-DiagnosticArchive 'App crash' 7 'Application' 1000 }
     Select-Control (Wait-For 'the Timeline drill-down action' { Find-Control 'Open in Timeline' })
     $null = Wait-For 'the Photo Editor filter on Timeline' { Find-Control 'Photo Editor.*\u00D7' -Regex }
     $null = Wait-For 'the seven filtered events' { Find-Control '7 events' }
@@ -159,6 +248,11 @@ try {
     $null = Wait-For 'the exact three events in Timeline' { Find-Control '3 events' }
     $null = Wait-For 'the disk group in the filtered Timeline' { Find-Control "Expand 3 events: $diskTitle" }
 
+    if ($SaveArchive) {
+        Select-Control (Wait-For 'clear the Timeline filter' { Find-Control '^Disk operation retried .*\u00D7' -Regex })
+        Select-Control (Wait-For 'a graphics recovery incident' { Find-Control '^.+, Windows recovered the graphics driver,' -Regex })
+        Test-DiagnosticArchive 'Graphics driver recovery' 1 'System' 4101
+    }
     Write-Output 'Native UI smoke passed: at-a-glance Timeline, event details, grouped Statistics and filtered drill-down.'
 }
 finally {
