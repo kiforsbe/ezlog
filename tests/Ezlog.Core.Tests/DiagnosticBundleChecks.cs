@@ -14,7 +14,14 @@ internal static class DiagnosticBundleChecks
                 Excerpts = ["Matching CBS error line"]
             }
         };
-        var later = Record(2, now.AddHours(1), "Application");
+        var later = Record(2, now.AddHours(1), "Application") with
+        {
+            Provider = "Windows Error Reporting",
+            Fields = new Dictionary<string, string>
+            {
+                ["EventName"] = "WindowsServicingFailureInfo", ["P2"] = "0x800F0915", ["ReportId"] = "A4D85759-E32A-4E41-B7B6-2E0F8A996431"
+            }
+        };
         var near = Record(3, now.AddMinutes(2), "System");
         var far = Record(4, now.AddMinutes(6), "System");
         var historical = Record(5, now.AddDays(-4), "System");
@@ -62,6 +69,12 @@ internal static class DiagnosticBundleChecks
         Check(manifest.Contains("Access denied", StringComparison.Ordinal) &&
             archive.GetEntry("originals/001.dmp")?.Length == 3 && archive.Entries.Count(item => item.FullName.StartsWith("originals/")) == 1,
             "available opted-in artifacts are exported and inaccessible or out-of-scope originals are omitted");
+        using var manifestJson = JsonDocument.Parse(manifest);
+        var unmatched = bundle.Records.Single(item => item.Record == later).Reference;
+        var supplements = manifestJson.RootElement.GetProperty("supplementalSources");
+        Check(supplements.GetProperty("servicing").GetProperty("reportsWithoutExcerpt")[0].GetString() == unmatched &&
+            supplements.GetProperty("errorReporting").GetProperty("reportsWithoutMetadata")[0].GetString() == unmatched,
+            "an unmatched servicing report records the limits of both supplemental sources by evidence ID");
         using var log = JsonDocument.Parse(Read("logs/001.json"));
         var first = log.RootElement.EnumerateArray().Single(item => item.GetProperty("reference").GetString() == reference);
         Check(first.GetProperty("xml").GetString() == primary.Xml &&

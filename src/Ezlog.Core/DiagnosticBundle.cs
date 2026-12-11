@@ -111,6 +111,13 @@ public sealed class DiagnosticBundle
         }
 
         var cbs = Records.Where(item => item.Record.ServicingEvidence is { Excerpts.Count: > 0 }).ToArray();
+        var reports = Records.Where(item => EventCatalog.IsApplicationReport(item.Record)).ToArray();
+        var servicingWithoutExcerpt = reports.Where(item => item.Record.ServicingEvidence is not { Excerpts.Count: > 0 } &&
+            EventCatalog.Equal(EventCatalog.Field(item.Record, "EventName") ?? "", "WindowsServicingFailureInfo"))
+            .Select(item => item.Reference).ToArray();
+        var werWithoutMetadata = reports.Where(item => item.Record.WerEvidence is null &&
+            Guid.TryParse(EventCatalog.Field(item.Record, "ReportId"), out var id) && id != Guid.Empty)
+            .Select(item => item.Reference).ToArray();
         var incidentsByKey = Selected.Concat(Context).ToDictionary(item => item.Key);
         using (var manifest = archive.CreateEntry("manifest.json").Open())
         {
@@ -136,6 +143,20 @@ public sealed class DiagnosticBundle
                 Logs = sources.Select(source => new { source.Channel, source.Path, Count = source.Records.Length,
                     WithoutXml = source.Records.Count(item => item.Record.Xml is null) }),
                 CbsExcerpts = cbs.Length > 0 ? "logs/cbs.txt" : null,
+                SupplementalSources = new
+                {
+                    Servicing = new
+                    {
+                        ReportsWithExcerpt = cbs.Select(item => item.Reference),
+                        ReportsWithoutExcerpt = servicingWithoutExcerpt,
+                        Scope = "CBS excerpts contain matching session lines from bounded reads of accessible uncompressed logs. An unmatched report has no confirmed excerpt."
+                    },
+                    ErrorReporting = new
+                    {
+                        ReportsWithoutMetadata = werWithoutMetadata,
+                        Scope = "Extra report metadata is available only when an accessible Windows Error Reporting entry matches the report ID and type."
+                    }
+                },
                 OriginalArtifactsRequested = originalArtifacts is not null,
                 OriginalArtifacts = originals,
                 Limits = new[] { "Context comes from loaded Windows event sources and records relevant to the selected incidents.",
