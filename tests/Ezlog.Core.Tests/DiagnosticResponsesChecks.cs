@@ -42,6 +42,33 @@ internal static class DiagnosticResponsesChecks
         }
 
         var output = Report(Evidence);
+        foreach (var mediaType in new string?[] { null, "application/octet-stream", "text/plain" })
+        {
+            var streamed = Sse(Delta(output) + Completed());
+            streamed.Content.Headers.ContentType = mediaType is null ? null : new(mediaType);
+            using var alternate = new HttpClient(new Reply((_, _) => Task.FromResult(streamed)));
+            Check((await Analyze(new DiagnosticResponsesClient(alternate))).RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                "Completed event streams can be recognized even when a generic content type was supplied.");
+        }
+
+        var completedJson = Json(JsonSerializer.Serialize(new
+        {
+            @object = "response", status = "completed", output = new[]
+            {
+                new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = output } } }
+            }
+        }));
+        using (var jsonTransport = new HttpClient(new Reply((_, _) => Task.FromResult(completedJson))))
+        {
+            Check((await Analyze(new DiagnosticResponsesClient(jsonTransport))).RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                "A completed Responses API JSON envelope can be validated without a retry.");
+        }
+
+        await Reject(Json("""{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private"}}"""), DiagnosticResponseError.RateLimited);
+        await Reject(Json("""{"object":"response","status":"incomplete"}"""), DiagnosticResponseError.Incomplete);
+        await Reject(Json(output), DiagnosticResponseError.InvalidResult);
+        var html = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>private webpage</html>", Encoding.UTF8, "text/html") };
+        await Reject(html, DiagnosticResponseError.InvalidResult);
         var successful = new Reply(async (request, token) =>
         {
             Check(request.RequestUri == new Uri("https://api.openai.com/v1/responses") && request.Method == HttpMethod.Post,

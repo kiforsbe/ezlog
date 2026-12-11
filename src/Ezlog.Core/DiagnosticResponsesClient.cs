@@ -65,7 +65,8 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
         string credential, CancellationToken token = default)
     {
         using var request = Request(HttpMethod.Get, ModelsEndpoint, connection, credential, "application/json");
-        return await CallAsync(request, connection, (stream, ct) => ReadModelsAsync(stream, connection, ct), token)
+        return await CallAsync(request, connection, (stream, mediaType, ct) =>
+            ReadModelsAsync(stream, mediaType, connection, ct), token)
             .ConfigureAwait(false);
     }
 
@@ -100,9 +101,14 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
             body["max_output_tokens"] = 4096;
         request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
-        return await CallAsync(request, connection, async (stream, ct) =>
+        return await CallAsync(request, connection, async (stream, mediaType, ct) =>
         {
-            var output = await ReadCompletedAsync(stream, ct).ConfigureAwait(false);
+            var output = await (mediaType switch
+            {
+                "application/json" => ReadCompletedJsonAsync(stream, ct),
+                null or "text/event-stream" or "application/octet-stream" or "text/plain" => ReadCompletedAsync(stream, ct),
+                _ => throw UnexpectedMediaType()
+            }).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return ParseResult(output, references);
         }, token).ConfigureAwait(false);
@@ -123,7 +129,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
     }
 
     private async Task<T> CallAsync<T>(HttpRequestMessage request, DiagnosticConnectionKind connection,
-        Func<Stream, CancellationToken, Task<T>> read, CancellationToken token)
+        Func<Stream, string?, CancellationToken, Task<T>> read, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(90));
@@ -134,13 +140,11 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 requestToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw StatusFailure(response.StatusCode, connection);
-            var receivedType = response.Content.Headers.ContentType?.MediaType;
-            if (!string.Equals(receivedType, request.Headers.Accept.Single().MediaType, StringComparison.OrdinalIgnoreCase))
-                throw Failure(DiagnosticResponseError.InvalidResult, "OpenAI returned an unexpected response format.");
             if (response.Content.Headers.ContentLength > MaxStreamBytes)
                 throw ResponseTooLarge();
+            var receivedType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
             await using var stream = await response.Content.ReadAsStreamAsync(requestToken).ConfigureAwait(false);
-            return await read(stream, requestToken).ConfigureAwait(false);
+            return await read(stream, receivedType, requestToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -178,8 +182,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
             ? "This ChatGPT account has reached a request or plan usage limit. Try again later."
             : "This OpenAI API connection has reached a request, credit, or project spending limit.");
 
-    private static async Task<IReadOnlyList<DiagnosticModel>> ReadModelsAsync(Stream stream,
-        DiagnosticConnectionKind connection, CancellationToken token)
+    private static async Task<JsonDocument> ReadJsonAsync(Stream stream, CancellationToken token)
     {
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
@@ -191,7 +194,16 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
             buffer.Write(chunk, 0, read);
         }
 
-        using var json = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+        return JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+    }
+
+    private static async Task<IReadOnlyList<DiagnosticModel>> ReadModelsAsync(Stream stream, string? mediaType,
+        DiagnosticConnectionKind connection, CancellationToken token)
+    {
+        if (mediaType is not (null or "application/json" or "application/octet-stream" or "text/plain"))
+            throw UnexpectedMediaType();
+
+        using var json = await ReadJsonAsync(stream, token).ConfigureAwait(false);
         var plan = connection == DiagnosticConnectionKind.ChatGptPlan;
         var result = new List<DiagnosticModel>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -316,16 +328,32 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 break;
             }
             case "response.completed":
-            {
-                var response = item.GetProperty("response");
-                if (StringOf(response, "status") != "completed" || HasValue(response, "error") || HasValue(response, "incomplete_details"))
-                    throw Incomplete();
-                return CompletedOutput(response) ?? (partial.Length > 0 ? partial.ToString() : throw InvalidResult());
-            }
+                return ReadCompletedResponse(item.GetProperty("response"), partial);
         }
 
         return null;
     }
+
+    private static async Task<string> ReadCompletedJsonAsync(Stream stream, CancellationToken token)
+    {
+        using var json = await ReadJsonAsync(stream, token).ConfigureAwait(false);
+        var response = json.RootElement;
+        if (HasValue(response, "error"))
+            throw StreamingFailure(response);
+        if (StringOf(response, "object") != "response")
+            throw InvalidResult();
+        return ReadCompletedResponse(response);
+    }
+
+    private static string ReadCompletedResponse(JsonElement response, StringBuilder? partial = null)
+    {
+        if (StringOf(response, "status") != "completed" || HasValue(response, "error") || HasValue(response, "incomplete_details"))
+            throw Incomplete();
+        return CompletedOutput(response) ?? (partial is { Length: > 0 } ? partial.ToString() : throw InvalidResult());
+    }
+
+    private static DiagnosticResponseException UnexpectedMediaType() => Failure(DiagnosticResponseError.InvalidResult,
+        "OpenAI returned an unexpected response format. Try again or export the analysis prompt.");
 
     private static string? CompletedOutput(JsonElement response)
     {
