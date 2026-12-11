@@ -105,6 +105,9 @@ try {
         Find-Control '^An operation on Disk 2 did not complete on the first attempt' -Regex
     }
     $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
+    Select-Control (Wait-For 'incident prompt export' { Find-Control 'Export analysis prompt' })
+    $null = Wait-For 'the incident export preview' { Find-Control '^1 selected incident \u00B7 \d+ evidence records?$' -Regex }
+    Select-Control (Find-Control 'Cancel')
     Select-Control (Find-Control "Collapse 3 events: $diskTitle")
     $null = Wait-For 'the disk retry group collapsed again' { Find-Control "Expand 3 events: $diskTitle" }
     if (Find-Control $diskRow -Regex) {
@@ -119,6 +122,9 @@ try {
     Select-Control (Wait-For 'the apps disclosure' { Find-Control '^Expand App(s| crashes)$' -Regex })
     Select-Control (Wait-For 'the Photo Editor contributor' { Find-Control '^Photo Editor(,.*)?$' -Regex })
     $null = Wait-For 'the seven-crash synthesis' { Find-Control '^7 (crashes|events|occurrences).*' -Regex }
+    Select-Control (Wait-For 'series prompt export' { Find-Control 'Export analysis prompt' })
+    $null = Wait-For 'the series export preview' { Find-Control '^7 selected incidents \u00B7 \d+ evidence records?$' -Regex }
+    Select-Control (Find-Control 'Cancel')
     $null = Wait-For 'the nearby graphics recovery' { Find-Control 'Graphics driver recovery' -Regex }
     Select-Control (Wait-For 'the Timeline drill-down action' { Find-Control 'Open in Timeline' })
     $null = Wait-For 'the Photo Editor filter on Timeline' { Find-Control 'Photo Editor.*\u00D7' -Regex }

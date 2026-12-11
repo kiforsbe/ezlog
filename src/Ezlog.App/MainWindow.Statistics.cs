@@ -228,6 +228,7 @@ public sealed partial class MainWindow
             OpenTimeline(new DrillFilter(title, row.Category, row.Key.EntityKey,
                 Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity))));
 
+        AddDiagnosticActions(target, selected, snapshot, findings, range, result);
         AddDiagnosis(target, selected, snapshot, findings);
         AddEventGroups(target, result);
         if (result.Buckets.Count > 0)

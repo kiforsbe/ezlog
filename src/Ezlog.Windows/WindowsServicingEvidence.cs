@@ -31,7 +31,7 @@ internal sealed partial class WindowsServicingEvidence
     internal static ServicingEvidence? Find(IEnumerable<string> lines, DateTimeOffset timestamp, string errorCode,
         TimeZoneInfo zone)
     {
-        var matches = new List<(DateTimeOffset Time, string Session, string? Component, bool IsSessionOutcome)>();
+        var matches = new List<(DateTimeOffset Time, string Session, string? Component, bool IsSessionOutcome, string Line)>();
         foreach (var line in lines)
         {
             var result = SessionLine().Match(line);
@@ -48,7 +48,7 @@ internal sealed partial class WindowsServicingEvidence
             var component = PackageName().Match(detail);
             matches.Add((absolute, result.Groups["session"].Value,
                 component.Success ? component.Groups[1].Value : null,
-                detail.StartsWith("failed to perform store corruption detect and repair", StringComparison.OrdinalIgnoreCase)));
+                detail.StartsWith("failed to perform store corruption detect and repair", StringComparison.OrdinalIgnoreCase), line));
         }
 
         var outcomes = matches.Where(match => match.IsSessionOutcome).GroupBy(match => match.Session).Take(2).ToArray();
@@ -58,7 +58,10 @@ internal sealed partial class WindowsServicingEvidence
         var outcome = outcomes[0].MinBy(match => (match.Time - timestamp).Duration());
         var components = matches.Where(match => match.Session == outcome.Session).Select(match => match.Component)
             .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-        return new(outcome.Time, outcome.Session, errorCode.ToUpperInvariant(), components.Length == 1 ? components[0] : null);
+        return new(outcome.Time, outcome.Session, errorCode.ToUpperInvariant(), components.Length == 1 ? components[0] : null)
+        {
+            Excerpts = matches.Where(match => match.Session == outcome.Session).Select(match => match.Line).Distinct().ToArray()
+        };
     }
 
     private static string[] ReadLocalLogs(CancellationToken cancellationToken)

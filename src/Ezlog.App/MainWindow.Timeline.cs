@@ -300,7 +300,10 @@ public sealed partial class MainWindow
         if (incident.Category != Categories.Markers)
         {
             var selected = new[] { incident };
-            AddDiagnosis(panel, selected, incidents, IncidentAnalysis.Analyze(incidents, selected, detailRange));
+            var findings = IncidentAnalysis.Analyze(incidents, selected, detailRange);
+            var evidenceRange = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow.Add(TimeSpan.FromTicks(1)));
+            AddDiagnosticActions(panel, selected, incidents, findings, evidenceRange);
+            AddDiagnosis(panel, selected, incidents, findings);
         }
         if (recurrence > 0 && incident.Category != Categories.Markers)
         {
