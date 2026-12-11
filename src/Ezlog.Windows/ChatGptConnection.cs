@@ -204,12 +204,18 @@ public sealed partial class ChatGptConnection
                 catalog = new Catalog(1, "urn:uuid:" + Guid.NewGuid(), []);
                 store.Write(catalog);
             }
-            if (catalog.Version != 1 || catalog.HostId is not { Length: 45 } host ||
+            if (catalog.Version is not (0 or 1) || catalog.HostId is not { Length: 45 } host ||
                 !host.StartsWith("urn:uuid:", StringComparison.Ordinal) || !Guid.TryParseExact(host[9..], "D", out _) ||
                 catalog.Accounts is null || catalog.Accounts.Count > MaximumAccountCount || catalog.Accounts.Any(item =>
                     item is null || item.Issuer != Issuer || string.IsNullOrWhiteSpace(item.Subject) || string.IsNullOrWhiteSpace(item.Label) ||
                     item.ClientId is null || !IsIssuedClient(item.ClientId) || item.Id != AccountId(item.Subject, item.ClientId)))
                 throw StorageError();
+            if (catalog.Version == 0)
+            {
+                // Preview builds wrote this same catalog without a version field.
+                catalog = catalog with { Version = 1 };
+                store.Write(catalog);
+            }
             return catalog;
         }
         catch (Exception error) when (IsStorageFailure(error)) { throw StorageError(); }

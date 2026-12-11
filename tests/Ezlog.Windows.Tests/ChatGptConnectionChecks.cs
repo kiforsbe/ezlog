@@ -21,6 +21,17 @@ internal static class ChatGptConnectionChecks
             var clock = new TestClock();
             var connection = new ChatGptConnection(transport, provider.LaunchBrowserAsync, directory.FullName, clock);
             Check((await connection.GetAccountsAsync()).Count == 0, "A new app has no saved accounts.");
+            var legacyHost = "urn:uuid:" + Guid.NewGuid();
+            var protectedStore = new ChatGptCredentialStore(directory.FullName);
+            protectedStore.Write(new { HostId = legacyHost, Accounts = Array.Empty<object>() });
+            Check((await connection.GetAccountsAsync()).Count == 0, "An unversioned local catalog loads without losing the installation.");
+            var migrated = protectedStore.Read<JsonDocument>()!;
+            using (migrated)
+            {
+                Check(migrated.RootElement.GetProperty("Version").GetInt32() == 1 &&
+                    migrated.RootElement.GetProperty("HostId").GetString() == legacyHost,
+                    "Migrating the catalog preserves the host ID and saves the current version.");
+            }
             provider.InvalidState = true;
             await Reject(() => connection.SignInAsync(null), "The callback must have the pending state.");
             Check(provider.Exchanges == 0, "Invalid callback state must not exchange a code.");

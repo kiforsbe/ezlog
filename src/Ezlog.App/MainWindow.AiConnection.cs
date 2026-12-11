@@ -111,7 +111,7 @@ public sealed partial class MainWindow
         var loadModels = new Button { Content = "Load available models" };
         foreach (var element in new UIElement[] { accounts, signIn, add, signOut })
             chatRows.Children.Add(element);
-        foreach (var element in new UIElement[] { type, notice, chatRows, keyBox, loadModels, models, planHint, manageUsage, status })
+        foreach (var element in new UIElement[] { type, notice, status, chatRows, keyBox, loadModels, models, planHint, manageUsage })
             body.Children.Add(element);
         var dialog = Dialog("OpenAI connection", new ScrollViewer { Content = body, MaxHeight = 475 }, "Use selected model");
         dialog.CloseButtonText = "Cancel";
@@ -241,13 +241,14 @@ public sealed partial class MainWindow
         }
 
         type.SelectedIndex = preferred?.Kind == DiagnosticConnectionKind.OpenAiApiKey ? 1 : 0;
-        await RunConnectionActionAsync(async () =>
+        busy = true;
+        status.Text = "Reading saved accounts…";
+        EnableControls();
+        dialog.Opened += (_, _) => activeTask = RunConnectionActionAsync(async () =>
         {
             await ReadAccountsAsync(preferred?.AccountId);
             status.Text = "";
         }, "Reading saved accounts…");
-        if (token.IsCancellationRequested)
-            return false;
         var result = await dialog.ShowAsync();
         await activeTask;
         if (result != ContentDialogResult.Primary || models.SelectedItem is not DiagnosticModel model)
