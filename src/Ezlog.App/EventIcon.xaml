@@ -1,0 +1,42 @@
+<UserControl
+    x:Class="Ezlog.App.EventIcon"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False"
+    HorizontalAlignment="Center" VerticalAlignment="Center">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <x:Double x:Key="EventColorOpacity">1</x:Double>
+                    <SolidColorBrush x:Key="EventIconInk" Color="White" />
+                    <SolidColorBrush x:Key="EventIconOutline" Color="#52FFFFFF" />
+                    <SolidColorBrush x:Key="EventIconSurface" Color="#232633" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <x:Double x:Key="EventColorOpacity">0</x:Double>
+                    <SolidColorBrush x:Key="EventIconInk" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="EventIconOutline" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="EventIconSurface" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid Width="38" Height="38" HighContrastAdjustment="None">
+        <Grid Width="34" Height="34" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Border CornerRadius="10" Background="{ThemeResource EventIconSurface}" />
+            <Border x:Name="Tile" CornerRadius="10" Opacity="{ThemeResource EventColorOpacity}" />
+            <Border CornerRadius="10" BorderThickness="1" BorderBrush="{ThemeResource EventIconOutline}" />
+            <FontIcon x:Name="Pictogram" FontSize="18" FontFamily="Segoe Fluent Icons"
+                Foreground="{ThemeResource EventIconInk}" />
+        </Grid>
+        <Grid x:Name="StatusBadge" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Visibility="Collapsed">
+            <Border CornerRadius="9" Background="{ThemeResource EventIconSurface}" />
+            <Border x:Name="BadgeFill" CornerRadius="9" Opacity="{ThemeResource EventColorOpacity}" />
+            <Border CornerRadius="9" BorderThickness="1" BorderBrush="{ThemeResource EventIconOutline}" />
+            <FontIcon x:Name="StatusGlyph" FontSize="10" FontFamily="Segoe Fluent Icons"
+                Foreground="{ThemeResource EventIconInk}" />
+        </Grid>
+    </Grid>
+</UserControl>

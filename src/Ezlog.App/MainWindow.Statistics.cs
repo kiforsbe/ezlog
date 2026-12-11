@@ -49,7 +49,8 @@ public sealed partial class MainWindow
 
     private void RefreshStatistics(bool rebuildDetail = true)
     {
-        var active = incidents.Where(item => range.Contains(item.Timestamp)).ToArray();
+        var severity = SelectedSeverity;
+        var active = incidents.Where(item => range.Contains(item.Timestamp) && IncidentSeverityClassifier.Matches(item, severity)).ToArray();
         var projected = new List<StatisticRow>();
         foreach (var group in StatisticGroups)
         {
@@ -172,6 +173,7 @@ public sealed partial class MainWindow
 
         var snapshot = incidents;
         var activeRange = range;
+        var severity = SelectedSeverity;
         var sourceCoverage = CurrentCoverage();
         var available = loadedRange;
         try
@@ -179,7 +181,7 @@ public sealed partial class MainWindow
             var analysis = await Task.Run(() =>
             {
                 var report = IncidentStatistics.Build(snapshot, activeRange, row.Category,
-                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity);
+                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity, severity);
                 var keys = report.IncidentKeys.ToHashSet(StringComparer.Ordinal);
                 var selected = snapshot.Where(item => keys.Contains(item.Key)).ToArray();
                 return (Report: report, Selected: selected, Findings: IncidentAnalysis.Analyze(snapshot, selected, activeRange));
@@ -219,7 +221,7 @@ public sealed partial class MainWindow
             "App hang" => result.Count == 1 ? "hang" : "hangs",
             _ => result.Count == 1 ? "event" : "events"
         };
-        target.Children.Add(Heading(title, title: true));
+        target.Children.Add(EventHeading(title, row.Category, row.Kind, IncidentSeverity.Routine));
         target.Children.Add(Text($"{result.Count:N0} {eventNoun} across "
             + $"{result.AffectedDays:N0} {(result.AffectedDays == 1 ? "day" : "days")}"));
         if (result.First is { } first && result.Latest is { } last)
@@ -490,7 +492,6 @@ public sealed class StatisticRow : INotifyPropertyChanged
     public string Chevron => Expanded ? "\uE70D" : "\uE76C";
     public string DisclosureName => $"{(Expanded ? "Collapse" : "Expand")} {Label}";
     public string DisclosureTag => Key.GroupLabel;
-    public string Glyph => Key.IsGroup ? MainWindow.TopicGlyph(Category) : "\uE8B7";
     public Visibility PreviewVisibility => Preview.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility DisclosureVisibility => Key.IsGroup && HasChildren ? Visibility.Visible : Visibility.Collapsed;
     public global::Windows.UI.Text.FontWeight Weight => Key.IsGroup

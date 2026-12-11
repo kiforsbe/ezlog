@@ -75,14 +75,32 @@ public sealed partial class MainWindow
     {
         var headline = IncidentDescription.Headline(incident);
         var severity = IncidentSeverityClassifier.Classify(incident);
+        var repeat = TimelineRow.RepeatMetadata(incident);
+        if (repeat.Length > 0)
+            metadata = $"{metadata} · {repeat}";
         var content = new StackPanel { Spacing = 3 };
         content.Children.Add(Text(headline));
         content.Children.Add(EventMetadata(severity, metadata));
-        var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left };
+        var row = WithEventIcon(content, incident.Category, incident.Kind, severity);
+        var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(button, severity == IncidentSeverity.Routine
             ? $"{headline}, {metadata}" : $"{headline}, {severity}, {metadata}");
         button.Click += handler;
         return button;
+    }
+
+    private static Grid EventHeading(string title, string category, string? kind, IncidentSeverity severity) =>
+        WithEventIcon(Heading(title, title: true), category, kind, severity);
+
+    private static Grid WithEventIcon(FrameworkElement content, string category, string? kind, IncidentSeverity severity)
+    {
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new EventIcon { Category = category, Kind = kind, Severity = severity });
+        Grid.SetColumn(content, 1);
+        row.Children.Add(content);
+        return row;
     }
 
     private sealed partial class ActionRow : Panel

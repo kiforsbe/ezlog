@@ -4,6 +4,9 @@ public enum IncidentSeverity { Routine, Information, Warning, Error, Critical }
 
 public static class IncidentSeverityClassifier
 {
+    public static bool Matches(Incident incident, IncidentSeverity? severity) =>
+        severity is null || Classify(incident) == severity;
+
     public static IncidentSeverity Classify(Incident incident) => incident.Kind switch
     {
         "USB connected" or "USB disconnected" or "System started" or "Shutdown requested" or
@@ -18,7 +21,10 @@ public static class IncidentSeverityClassifier
         "Memory test found errors" or "Update failed" => IncidentSeverity.Error,
         "Disk operation retried" or "Disk unexpectedly removed" or "Disk paging I/O error" or "Storage reset" or
         "File system needs attention" or "Corrected hardware error" or "App hang" or "Low virtual memory" or
-        "Possible memory leak" or "Graphics driver recovery" or "Crash dump unavailable" => IncidentSeverity.Warning,
+        "Possible memory leak" or "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" or
+        "App graphics access blocked" or "Crash dump unavailable" or "Wi-Fi connection failed" or
+        EventCatalog.DnsLookupTimeout or EventCatalog.DhcpAddressUnavailable => IncidentSeverity.Warning,
+        "Graphics diagnostic" or "Kernel diagnostic" => IncidentSeverity.Information,
         _ when incident.Category == Categories.Markers => IncidentSeverity.Routine,
         _ when incident.Records.FirstOrDefault()?.Fields.TryGetValue("WindowsLevel", out var level) == true => level switch
         {

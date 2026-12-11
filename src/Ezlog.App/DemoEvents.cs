@@ -40,6 +40,10 @@ internal static class DemoEvents
             Add("System", "disk", 153, now.AddSeconds(seconds), ("DiskNumber", "2"),
                 ("DeviceGuid", "{7e7b03d9-d61f-4106-afad-33c4baaf54f1}"));
 
+        foreach (var minutes in new[] { -2, -10 })
+            Add("Application", "Windows Error Reporting", 1001, now.AddMinutes(minutes),
+                ("ReportId", "a75353c5-9382-46ac-b6d2-8a3cd091e380"), ("EventName", "LiveKernelEvent"), ("P1", "193"));
+
         const string wlan = "Microsoft-Windows-WLAN-AutoConfig";
         const string adapter = "{a721808b-11c6-464a-9b46-c5a4cac74444}";
         Add(wlan + "/Operational", wlan, 8003, now.AddMinutes(-20),

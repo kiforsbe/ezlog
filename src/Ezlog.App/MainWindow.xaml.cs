@@ -53,6 +53,10 @@ public sealed partial class MainWindow : Window
         foreach (var topic in Topics)
             TopicBox.Items.Add(new ComboBoxItem { Content = topic.Label, Tag = topic.Category });
         TopicBox.SelectedIndex = 0;
+        SeverityBox.Items.Add(new ComboBoxItem { Content = "All severities" });
+        foreach (var severity in Enum.GetValues<IncidentSeverity>().Reverse())
+            SeverityBox.Items.Add(new ComboBoxItem { Content = severity.ToString(), Tag = severity });
+        SeverityBox.SelectedIndex = 0;
         RangeBox.SelectedIndex = acceptedRangeIndex;
         Navigation.SelectedItem = TimelineNavigation;
         Closed += (_, _) => StopCollection();
@@ -102,6 +106,14 @@ public sealed partial class MainWindow : Window
     private void Workspace_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         var stackDetails = args.NewSize.Width < 790;
+        var severityOnOwnRow = args.NewSize.Width < 530;
+        Grid.SetColumnSpan(SearchBox, stackDetails ? 4 : 1);
+        Grid.SetRow(RangeBox, stackDetails ? 1 : 0);
+        Grid.SetRow(TopicBox, stackDetails ? 1 : 0);
+        Grid.SetRow(SeverityBox, severityOnOwnRow ? 2 : stackDetails ? 1 : 0);
+        Grid.SetColumn(SeverityBox, severityOnOwnRow ? 0 : 3);
+        Grid.SetColumnSpan(SeverityBox, severityOnOwnRow ? 4 : 1);
+        DashboardFilters.RowSpacing = stackDetails && !showingStatistics ? 6 : 0;
         if (narrow == stackDetails)
             return;
 
@@ -325,23 +337,6 @@ public sealed partial class MainWindow : Window
 
     private static string TopicLabel(string category) =>
         Topics.FirstOrDefault(topic => topic.Category == category)?.Label ?? category;
-
-    internal static string TopicGlyph(string category) => category switch
-    {
-        Categories.Apps => "",
-        Categories.Devices => "",
-        Categories.Storage => "",
-        Categories.Network => "",
-        Categories.Power => "",
-        Categories.Updates => "",
-        Categories.Display => "",
-        Categories.Memory => "",
-        Categories.Printing => "",
-        Categories.Protection => "",
-        Categories.Hardware => "",
-        Categories.Markers => "",
-        _ => ""
-    };
 
     private sealed record TopicChoice(string? Category, string Label);
 

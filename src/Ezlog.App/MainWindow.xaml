@@ -48,8 +48,14 @@
                     </Button>
                 </Grid>
                 <Grid x:Name="DashboardFilters" ColumnSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -64,6 +70,8 @@
                     </ComboBox>
                     <ComboBox x:Name="TopicBox" Grid.Column="2" AutomationProperties.Name="Event topic"
                         SelectionChanged="TopicBox_SelectionChanged" />
+                    <ComboBox x:Name="SeverityBox" Grid.Column="3" AutomationProperties.Name="Event severity"
+                        SelectionChanged="SeverityBox_SelectionChanged" />
                 </Grid>
                 <HyperlinkButton x:Name="CustomRangeText" Visibility="Collapsed"
                     Click="EditRange_Click" AutomationProperties.Name="Edit the custom date range" />
@@ -102,26 +110,22 @@
                                         AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="58" />
-                                            <ColumnDefinition Width="30" />
+                                            <ColumnDefinition Width="38" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{x:Bind Time, Mode=OneWay}" VerticalAlignment="Center"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <FontIcon Grid.Column="1" Glyph="&#xE783;" FontSize="17" VerticalAlignment="Center"
-                                            Visibility="{x:Bind IsCriticalOrError, Mode=OneWay}"
-                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                                        <FontIcon Grid.Column="1" Glyph="&#xE7BA;" FontSize="17" VerticalAlignment="Center"
-                                            Visibility="{x:Bind IsWarning, Mode=OneWay}"
-                                            Foreground="{ThemeResource SystemFillColorCautionBrush}" />
-                                        <FontIcon Grid.Column="1" Glyph="&#xE946;" FontSize="17" VerticalAlignment="Center"
-                                            Visibility="{x:Bind IsInformation, Mode=OneWay}"
-                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <local:EventIcon Grid.Column="1" Category="{x:Bind Category, Mode=OneWay}"
+                                            Kind="{x:Bind Kind, Mode=OneWay}" Severity="{x:Bind Severity, Mode=OneWay}" />
                                         <StackPanel Grid.Column="2" Spacing="2">
                                             <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
                                                 TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2" />
                                             <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis"
                                                 TextWrapping="Wrap" MaxLines="2"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind Metadata, Mode=OneWay}" FontSize="12"
+                                                Visibility="{x:Bind MetadataVisibility, Mode=OneWay}" TextWrapping="Wrap"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                         <Button Grid.Column="3" Click="TimelineBurst_Click"
@@ -171,7 +175,7 @@
                                     AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="35" />
-                                        <ColumnDefinition Width="22" />
+                                        <ColumnDefinition Width="38" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
@@ -180,8 +184,7 @@
                                         Background="Transparent" BorderBrush="Transparent">
                                         <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="11" />
                                     </Button>
-                                    <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="15" VerticalAlignment="Center"
-                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <local:EventIcon Grid.Column="1" Category="{x:Bind Category}" Kind="{x:Bind Kind}" />
                                     <StackPanel Grid.Column="2" Spacing="2">
                                         <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis"
                                             FontWeight="{x:Bind Weight}" />

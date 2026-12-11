@@ -34,6 +34,17 @@ public sealed partial class MainWindow
             ResetTimelinePage();
     }
 
+    private IncidentSeverity? SelectedSeverity => (SeverityBox.SelectedItem as ComboBoxItem)?.Tag as IncidentSeverity?;
+
+    private void SeverityBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ready || syncingControls)
+            return;
+
+        rowLimit = PageSize;
+        RefreshVisiblePage();
+    }
+
     private void ClearFilter_Click(object sender, RoutedEventArgs e)
     {
         drill = null;
@@ -85,6 +96,13 @@ public sealed partial class MainWindow
     private void OpenTimeline(DrillFilter filter, string? select = null)
     {
         ResetTimelineControls();
+        if (SelectedSeverity is { } severity && filter.Keys is { } keys &&
+            incidents.Any(item => keys.Contains(item.Key) && !IncidentSeverityClassifier.Matches(item, severity)))
+        {
+            syncingControls = true;
+            SeverityBox.SelectedIndex = 0;
+            syncingControls = false;
+        }
         drill = filter;
         pendingTimelineKey = select;
         if (showingStatistics)
@@ -100,11 +118,13 @@ public sealed partial class MainWindow
     {
         var date = drill?.Interval ?? range;
         var category = drill?.Category ?? (TopicBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        var severity = SelectedSeverity;
         var search = SearchBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var incident in incidents)
         {
             if (!date.Contains(incident.Timestamp)
                 || (category is not null && incident.Category != category)
+                || !IncidentSeverityClassifier.Matches(incident, severity)
                 || (drill?.EntityKey is { } entity && !StringComparer.OrdinalIgnoreCase.Equals(incident.EntityKey, entity))
                 || (drill?.Keys is { } keys && !keys.Contains(incident.Key))
                 || (drill?.Kind is { } kind && incident.Kind != kind)
@@ -119,7 +139,8 @@ public sealed partial class MainWindow
     }
 
     private static bool MatchesSearch(Incident incident, string query) =>
-        incident.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+        IncidentDescription.Headline(incident).Contains(query, StringComparison.OrdinalIgnoreCase)
+        || incident.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.Kind.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
         || incident.EntityName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
@@ -286,7 +307,7 @@ public sealed partial class MainWindow
         panel.Children.Clear();
         var headline = IncidentDescription.Headline(incident);
         var severity = IncidentSeverityClassifier.Classify(incident);
-        panel.Children.Add(Heading(headline, title: true));
+        panel.Children.Add(EventHeading(headline, incident.Category, incident.Kind, severity));
         panel.Children.Add(EventMetadata(severity, $"Recorded {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"));
         var description = IncidentDescription.Create(incident);
         panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What happened"));
@@ -499,16 +520,16 @@ public sealed class TimelineRow : INotifyPropertyChanged
     public string DisclosureName => $"{(expanded ? "Collapse" : "Expand")} {Burst?.Incidents.Count:N0} events: {Title}";
     public Thickness ContentMargin { get; private set; }
     public string Time => Incident.Timestamp.ToLocalTime().ToString(isChild ? "HH:mm:ss" : "t");
-    private IncidentSeverity Severity => IncidentSeverityClassifier.Classify(Incident);
-    public bool ShowSeverity => Severity != IncidentSeverity.Routine;
-    public Visibility IsCriticalOrError => Severity is IncidentSeverity.Critical or IncidentSeverity.Error
-        ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility IsWarning => Severity == IncidentSeverity.Warning ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility IsInformation => Severity == IncidentSeverity.Information ? Visibility.Visible : Visibility.Collapsed;
+    public IncidentSeverity Severity => IncidentSeverityClassifier.Classify(Incident);
+    public string Category => Incident.Category;
+    public string Kind => Incident.Kind;
     public string Title => IncidentDescription.Headline(Incident);
     public string Subtitle { get; private set; } = "";
+    public string Metadata { get; private set; } = "";
+    public Visibility MetadataVisibility => Metadata.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string AccessibleName => $"{Day} {Time}, {Title}, {Subtitle}" +
-        (ShowSeverity ? $", {Severity}" : "");
+        (Metadata.Length > 0 ? $"\n{Metadata}" : "") +
+        (Severity != IncidentSeverity.Routine ? $", {Severity}" : "");
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool expanded;
     private bool isChild;
@@ -520,6 +541,8 @@ public sealed class TimelineRow : INotifyPropertyChanged
         var oldTitle = Title;
         var oldTime = Time;
         var oldSeverity = Severity;
+        var oldCategory = Category;
+        var oldKind = Kind;
         var oldBurstVisibility = BurstVisibility;
         var oldDisclosureName = DisclosureName;
         Incident = incident;
@@ -530,11 +553,11 @@ public sealed class TimelineRow : INotifyPropertyChanged
         if (oldTime != Time)
             Changed(nameof(Time));
         if (oldSeverity != Severity)
-        {
-            Changed(nameof(IsCriticalOrError));
-            Changed(nameof(IsWarning));
-            Changed(nameof(IsInformation));
-        }
+            Changed(nameof(Severity));
+        if (oldCategory != Category)
+            Changed(nameof(Category));
+        if (oldKind != Kind)
+            Changed(nameof(Kind));
         if (Day != day)
         {
             Day = day;
@@ -561,16 +584,26 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(BurstVisibility));
         if (oldDisclosureName != DisclosureName)
             Changed(nameof(DisclosureName));
-        var preview = IncidentDescription.Create(incident).Preview;
-        var subtitle = burst is null ? preview : $"{preview}\n{FormatBurst(burst)}";
+        var subtitle = IncidentDescription.Create(incident).Preview;
         if (Subtitle != subtitle)
         {
             Subtitle = subtitle;
             Changed(nameof(Subtitle));
         }
+        var repeat = RepeatMetadata(incident);
+        var metadata = burst is null ? repeat : repeat.Length == 0 ? FormatBurst(burst) : $"{FormatBurst(burst)} · {repeat}";
+        if (Metadata != metadata)
+        {
+            Metadata = metadata;
+            Changed(nameof(Metadata));
+            Changed(nameof(MetadataVisibility));
+        }
         if (AccessibleName != oldAccessibleName)
             Changed(nameof(AccessibleName));
     }
+
+    internal static string RepeatMetadata(Incident incident) => incident.RepeatedReportCount > 1
+        ? $"Same report logged {incident.RepeatedReportCount:N0} times" : "";
 
     private static string FormatBurst(TimelineBurst burst)
     {

@@ -54,7 +54,7 @@ public static class IncidentStatistics
 
     public static StatisticsReport Build(IReadOnlyList<Incident> incidents, DateRange range, string category,
         string? entityKey, TimeZoneInfo timeZone, string? kind = null, IReadOnlyList<SourceCoverage>? coverage = null,
-        DateRange? loadedRange = null, bool unknownEntity = false)
+        DateRange? loadedRange = null, bool unknownEntity = false, IncidentSeverity? severity = null)
     {
         var all = incidents.DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
             .OrderBy(item => item.Timestamp).ToArray();
@@ -63,10 +63,11 @@ public static class IncidentStatistics
             (!unknownEntity || item.EntityKey is null) &&
             (entityKey is null || StringComparer.OrdinalIgnoreCase.Equals(item.EntityKey, entityKey));
         var scope = all.Where(InEntity).ToArray();
-        var series = scope.Where(item => kind is null || EventCatalog.Equal(item.Kind, kind)).ToArray();
+        var classified = scope.Where(item => kind is null || EventCatalog.Equal(item.Kind, kind)).ToArray();
+        var series = severity is null ? classified : classified.Where(item => IncidentSeverityClassifier.Matches(item, severity)).ToArray();
         var selected = series.Where(item => range.Contains(item.Timestamp)).ToArray();
         var windowContext = new CoverageWindow(coverage, loadedRange);
-        var channels = SeriesChannels(category, kind, entityKey, series);
+        var channels = SeriesChannels(category, kind, entityKey, classified);
         var eventGroups = GroupEvents(selected, timeZone);
         return new StatisticsReport(
             selected.Length,

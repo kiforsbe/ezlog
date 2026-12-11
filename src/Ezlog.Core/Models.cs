@@ -29,7 +29,10 @@ public sealed record Incident(
     string? EntityKey,
     string? EntityName,
     string Description,
-    IReadOnlyList<EventRecord> Records);
+    IReadOnlyList<EventRecord> Records)
+{
+    public int RepeatedReportCount { get; init; }
+}
 
 public readonly record struct DateRange(DateTimeOffset Start, DateTimeOffset End)
 {

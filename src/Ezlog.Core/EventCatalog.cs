@@ -155,7 +155,7 @@ internal static partial class EventCatalog
             {
                 Records = records,
                 Timestamp = records[^1].Timestamp,
-                Title = $"Repeat report · {incident.Title}",
+                RepeatedReportCount = records.Count,
                 Description = description
             };
         }

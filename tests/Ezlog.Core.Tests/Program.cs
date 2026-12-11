@@ -127,7 +127,7 @@ static void RepeatedReports()
     var incident = results.Single(item => item.Key == first.Key);
     Expect(results.Count == 5 && incident.Timestamp == same.Timestamp &&
         incident.Records.Select(item => item.RecordId).SequenceEqual([1L, 2L]) &&
-        incident.Title.StartsWith("Repeat report", StringComparison.Ordinal) &&
+        incident.Title == "Graphics engine timed out (0x141)" && incident.RepeatedReportCount == 2 &&
         incident.Description.Contains("logged this same report 2 times"),
         "A repeated report stays visible on its latest log date without changing its identity or claiming a new incident");
 }
@@ -217,6 +217,14 @@ static void GroupedStatistics()
         "Two grouped crashes and two nearby recoveries retain all four pairs");
     Expect(group.Incidents.Select(item => item.Key).ToHashSet().SetEquals(incidents.Select(item => item.Key)),
         "Grouped analysis links to the exact events it describes");
+    var errors = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
+        severity: IncidentSeverity.Error);
+    Expect(errors.Count == 2 && errors.Nearby.Single().Matches.Count == 4,
+        "Severity narrows the counted events without dropping nearby context of a different severity");
+    var warnings = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
+        severity: IncidentSeverity.Warning);
+    Expect(warnings.Count == 2 && warnings.IncidentKeys.Count == 2 && warnings.Buckets.Sum(bucket => bucket.Count) == 2,
+        "Filtered totals, drill-down keys and chart buckets count the same severity");
 }
 
 static void CauseAnalysis()
