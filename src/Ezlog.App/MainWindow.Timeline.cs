@@ -284,12 +284,14 @@ public sealed partial class MainWindow
         shownDetailFingerprint = fingerprint;
         var panel = TimelineDetail;
         panel.Children.Clear();
-        panel.Children.Add(Heading(incident.Title, title: true));
-        panel.Children.Add(Text($"Recorded {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}", secondary: true));
+        var headline = IncidentDescription.Headline(incident);
+        var severity = IncidentSeverityClassifier.Classify(incident);
+        panel.Children.Add(Heading(headline, title: true));
+        panel.Children.Add(EventMetadata(severity, $"Recorded {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"));
         var description = IncidentDescription.Create(incident);
         panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What happened"));
         panel.Children.Add(Text(description.Summary));
-        if (description.Affected is { } affected && !incident.Title.Contains(affected, StringComparison.OrdinalIgnoreCase))
+        if (description.Affected is { } affected && !headline.Contains(affected, StringComparison.OrdinalIgnoreCase))
             panel.Children.Add(Text($"Affected · {affected}"));
         if (description.Details.Count > 0)
         {
@@ -362,9 +364,8 @@ public sealed partial class MainWindow
         foreach (var group in nearbyGroups.Take(6))
         {
             var closest = group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!;
-            var amount = group.Incidents.Count > 1 ? $" ×{group.Incidents.Count}" : "";
-            var text = $"{closest.Title}{amount} · {DescribeOffset(closest.Timestamp - incident.Timestamp)}";
-            panel.Children.Add(Action(text, (_, _) =>
+            var amount = group.Incidents.Count > 1 ? $"{group.Incidents.Count:N0} events · " : "";
+            panel.Children.Add(EventAction(closest, amount + DescribeOffset(closest.Timestamp - incident.Timestamp), (_, _) =>
                 DrillTo(group.Incidents.Select(item => item.Key).Append(incident.Key), "Nearby events", interval, closest.Key)));
         }
         if (nearbyGroups.Length > 6)
@@ -498,10 +499,16 @@ public sealed class TimelineRow : INotifyPropertyChanged
     public string DisclosureName => $"{(expanded ? "Collapse" : "Expand")} {Burst?.Incidents.Count:N0} events: {Title}";
     public Thickness ContentMargin { get; private set; }
     public string Time => Incident.Timestamp.ToLocalTime().ToString(isChild ? "HH:mm:ss" : "t");
-    public string Glyph => MainWindow.TopicGlyph(Incident.Category);
-    public string Title => Incident.Title;
+    private IncidentSeverity Severity => IncidentSeverityClassifier.Classify(Incident);
+    public bool ShowSeverity => Severity != IncidentSeverity.Routine;
+    public Visibility IsCriticalOrError => Severity is IncidentSeverity.Critical or IncidentSeverity.Error
+        ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IsWarning => Severity == IncidentSeverity.Warning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IsInformation => Severity == IncidentSeverity.Information ? Visibility.Visible : Visibility.Collapsed;
+    public string Title => IncidentDescription.Headline(Incident);
     public string Subtitle { get; private set; } = "";
-    public string AccessibleName => $"{Day} {Time}, {Title}, {Subtitle}";
+    public string AccessibleName => $"{Day} {Time}, {Title}, {Subtitle}" +
+        (ShowSeverity ? $", {Severity}" : "");
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool expanded;
     private bool isChild;
@@ -512,6 +519,7 @@ public sealed class TimelineRow : INotifyPropertyChanged
         var oldAccessibleName = AccessibleName;
         var oldTitle = Title;
         var oldTime = Time;
+        var oldSeverity = Severity;
         var oldBurstVisibility = BurstVisibility;
         var oldDisclosureName = DisclosureName;
         Incident = incident;
@@ -521,6 +529,12 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(Title));
         if (oldTime != Time)
             Changed(nameof(Time));
+        if (oldSeverity != Severity)
+        {
+            Changed(nameof(IsCriticalOrError));
+            Changed(nameof(IsWarning));
+            Changed(nameof(IsInformation));
+        }
         if (Day != day)
         {
             Day = day;
@@ -548,7 +562,7 @@ public sealed class TimelineRow : INotifyPropertyChanged
         if (oldDisclosureName != DisclosureName)
             Changed(nameof(DisclosureName));
         var preview = IncidentDescription.Create(incident).Preview;
-        var subtitle = burst is null ? preview : $"{FormatBurst(burst)}\n{preview}";
+        var subtitle = burst is null ? preview : $"{preview}\n{FormatBurst(burst)}";
         if (Subtitle != subtitle)
         {
             Subtitle = subtitle;

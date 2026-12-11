@@ -159,8 +159,8 @@ try {
         return
     }
 
-    $diskTitle = "Disk operation retried $([char]0xB7) Disk 2"
-    $diskRow = '^.+, ' + [regex]::Escape($diskTitle) + ', An operation on Disk 2'
+    $diskTitle = 'Windows retried an operation on Disk 2'
+    $diskRow = '^.+, ' + [regex]::Escape($diskTitle) + ', An operation on Disk 2[^\r\n]*, Warning$'
     $expand = Wait-For 'the collapsed disk retry group' { Find-Control "Expand 3 events: $diskTitle" }
     $null = Wait-For 'the affected disk and explanation in the timeline row' {
         Find-Control 'Disk 2.*first attempt' -Regex
@@ -171,14 +171,17 @@ try {
         Find-Control $diskRow -Regex
     })
     $null = Wait-For 'the identified disk in event details' { Find-Control $diskTitle }
+    $null = Wait-For 'warning severity in disk event details' { Find-Control 'Warning' }
     $null = Wait-For 'the plain-language explanation in the event details' {
         Find-Control '^An operation on Disk 2 did not complete on the first attempt' -Regex
     }
     $null = Wait-For 'the individual disk event source' { Find-Control 'disk.*153' -Regex }
-    Select-Control (Wait-For 'one-click analysis from Timeline' { Find-Control 'Analyze with ChatGPT' })
-    $null = Wait-For 'the ChatGPT connection setup' { Find-Control 'Continue with ChatGPT' }
-    Select-Control (Wait-For 'cancel connection setup' { Find-Control 'Cancel' })
-    $null = Wait-For 'connection setup to close' { if (!(Find-Control 'Continue with ChatGPT')) { $true } }
+    $null = Wait-For 'one-click analysis from Timeline' { Find-Control '^Analyze with (ChatGPT|OpenAI)$' -Regex }
+    Select-Control (Wait-For 'Settings navigation' { Find-Control 'Settings' })
+    $null = Wait-For 'the OpenAI Settings page' { Find-Control 'OpenAI analysis' }
+    $null = Wait-For 'the reasoning effort selector' { Find-Control 'Reasoning effort' }
+    $null = Wait-For 'the save settings action' { Find-Control 'Save analysis settings' }
+    Select-Control (Wait-For 'return to Timeline from Settings' { Find-Control 'Timeline' })
     $null = Wait-For 'the incident export preview' {
         $preview = Find-Control '^1 selected incident \u00B7 \d+ evidence records?$' -Regex
         if ($preview) { return $preview }
@@ -200,7 +203,7 @@ try {
     Select-Control (Wait-For 'the apps disclosure' { Find-Control '^Expand App(s| crashes)$' -Regex })
     Select-Control (Wait-For 'the Photo Editor contributor' { Find-Control '^Photo Editor(,.*)?$' -Regex })
     $null = Wait-For 'the seven-crash synthesis' { Find-Control '^7 (crashes|events|occurrences).*' -Regex }
-    $null = Wait-For 'one-click analysis from Statistics' { Find-Control 'Analyze with ChatGPT' }
+    $null = Wait-For 'one-click analysis from Statistics' { Find-Control '^Analyze with (ChatGPT|OpenAI)$' -Regex }
     Select-Control (Wait-For 'analysis options' { Find-Control 'Analysis options' })
     Select-Control (Wait-For 'preview shared evidence' { Find-Control 'Preview shared evidence' })
     $null = Wait-For 'the review for the selected series' { Find-Control '^7 selected incidents \u00B7 \d+ evidence records? to share$' -Regex }
@@ -243,13 +246,13 @@ try {
         }
         $burst = $walker.GetParent($burst)
     } while ($null -ne $burst)
-    $diskBurst = '^' + [regex]::Escape($diskTitle) + ' \u00D73 \u00B7 '
+    $diskBurst = '^' + [regex]::Escape($diskTitle) + ', Warning, 3 events \u00B7 '
     Select-Control (Wait-For 'the link to the exact disk retries' { Find-Control $diskBurst -Regex })
     $null = Wait-For 'the exact three events in Timeline' { Find-Control '3 events' }
     $null = Wait-For 'the disk group in the filtered Timeline' { Find-Control "Expand 3 events: $diskTitle" }
 
     if ($SaveArchive) {
-        Select-Control (Wait-For 'clear the Timeline filter' { Find-Control '^Disk operation retried .*\u00D7' -Regex })
+        Select-Control (Wait-For 'clear the Timeline filter' { Find-Control ('^' + [regex]::Escape($diskTitle) + ' .*\u00D7') -Regex })
         Select-Control (Wait-For 'a graphics recovery incident' { Find-Control '^.+, Windows recovered the graphics driver,' -Regex })
         Test-DiagnosticArchive 'Graphics driver recovery' 1 'System' 4101
     }

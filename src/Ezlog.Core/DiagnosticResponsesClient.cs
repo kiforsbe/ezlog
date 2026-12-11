@@ -19,7 +19,10 @@ public sealed class DiagnosticResponseException(DiagnosticResponseError error, s
     public DiagnosticResponseError Error { get; } = error;
 }
 
-public sealed record DiagnosticModel(string Id, string DisplayName);
+public sealed record DiagnosticModel(string Id, string DisplayName)
+{
+    public IReadOnlyList<string> Efforts { get; init; } = DiagnosticResponsesClient.KnownEfforts(Id);
+}
 
 public sealed record DiagnosticRankedCause(string Title, string Explanation, IReadOnlyList<string> EvidenceReferences);
 
@@ -71,7 +74,8 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
     }
 
     public async Task<DiagnosticAnalysisResult> AnalyzeAsync(DiagnosticConnectionKind connection, string credential,
-        string model, string evidenceJson, IReadOnlySet<string> allowedReferences, CancellationToken token = default)
+        string model, string evidenceJson, IReadOnlySet<string> allowedReferences, CancellationToken token = default,
+        string? effort = null)
     {
         if (!ValidModelId(model))
             throw Failure(DiagnosticResponseError.ModelUnavailable, "Select a model available to this connection.");
@@ -99,6 +103,8 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
         };
         if (connection == DiagnosticConnectionKind.OpenAiApiKey)
             body["max_output_tokens"] = 4096;
+        if (IsReasoningEffort(effort))
+            body["reasoning"] = new { effort };
         request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
         return await CallAsync(request, connection, async (stream, mediaType, ct) =>
@@ -214,11 +220,49 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 continue;
 
             var label = plan ? StringOf(item, "display_name") : id;
-            result.Add(new(id!, !string.IsNullOrWhiteSpace(label) && label.Length <= 160 && !label.Any(char.IsControl) ? label : id!));
+            result.Add(new(id!, !string.IsNullOrWhiteSpace(label) && label.Length <= 160 && !label.Any(char.IsControl) ? label : id!)
+            {
+                Efforts = ReadEfforts(item, id!)
+            });
         }
 
         return result.AsReadOnly();
     }
+
+    private static IReadOnlyList<string> ReadEfforts(JsonElement item, string id)
+    {
+        if (item.TryGetProperty("supported_reasoning_levels", out var levels) && levels.ValueKind == JsonValueKind.Array)
+            return levels.EnumerateArray().Select(level => level.ValueKind == JsonValueKind.Object
+                ? StringOf(level, "effort") : level.ValueKind == JsonValueKind.String ? level.GetString() : null)
+                .Where(IsReasoningEffort).Select(level => level!).Distinct(StringComparer.Ordinal).ToArray();
+
+        return KnownEfforts(id);
+    }
+
+    internal static IReadOnlyList<string> KnownEfforts(string id)
+    {
+        // Some catalogs return IDs only. Use documented choices for known model IDs and dated snapshots.
+        var family = DatedModelSuffix().Replace(id, "");
+        return family switch
+        {
+            "gpt-5" or "gpt-5-mini" or "gpt-5-nano" => ["minimal", "low", "medium", "high"],
+            "o3" or "o3-mini" or "o4-mini" => ["low", "medium", "high"],
+            "gpt-5.1" => ["none", "low", "medium", "high"],
+            "gpt-5.2" or "gpt-5.4" or "gpt-5.4-mini" or "gpt-5.4-nano" or "gpt-5.5" =>
+                ["none", "low", "medium", "high", "xhigh"],
+            "gpt-5.2-codex" or "gpt-5.3-codex" => ["low", "medium", "high", "xhigh"],
+            "gpt-5.6-sol" => ["none", "low", "medium", "high", "xhigh", "max"],
+            "gpt-6-astra" or "gpt-6-luna" or "gpt-6.1-sol" or "gpt-6.1-terra" or "gpt-6.2-sol" or "gpt-6.2-astra" =>
+                ["low", "medium", "high", "xhigh", "max"],
+            _ => []
+        };
+    }
+
+    [GeneratedRegex(@"-20\d\d-\d\d-\d\d$")]
+    private static partial Regex DatedModelSuffix();
+
+    private static bool IsReasoningEffort(string? effort) =>
+        effort is "none" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max";
 
     private static bool ValidModelId(string? model) => model is { Length: > 0 and <= 200 } &&
         model.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or ':');

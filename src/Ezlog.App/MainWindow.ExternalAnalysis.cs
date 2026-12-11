@@ -19,9 +19,16 @@ public sealed partial class MainWindow
         try
         {
             var token = lifetime.Token;
+            var connection = ReadAnalysisConnection();
+            if (!previewOnly && (connection is null ||
+                connection.Kind == DiagnosticConnectionKind.OpenAiApiKey && apiKeyForSession is null))
+            {
+                OpenAnalysisSettings();
+                return;
+            }
+
             var bundle = await CollectDiagnosticBundleAsync(selected, snapshot, findings, selectionRange, statistics, token);
             var evidence = await Task.Run(() => DiagnosticCloudEvidence.Create(bundle), token);
-            var connection = ReadAnalysisConnection();
             if (previewOnly)
             {
                 await ShowSharingPreviewAsync(bundle, evidence, connection, previewOnly: true);
@@ -29,10 +36,7 @@ public sealed partial class MainWindow
             }
 
             if (connection is null)
-            {
-                if (!await ConfigureAnalysisConnectionAsync(token) || (connection = ReadAnalysisConnection()) is null)
-                    return;
-            }
+                return;
 
             if (evidence.References.Count == 0)
             {
@@ -80,7 +84,8 @@ public sealed partial class MainWindow
         preview.Children.Add(Text($"{LocalStamp(bundle.Range.Start)} to {LocalStamp(bundle.Range.End)}", secondary: true));
         var destination = connection?.Kind == DiagnosticConnectionKind.OpenAiApiKey ? "OpenAI API" : "ChatGPT";
         if (connection is not null)
-            preview.Children.Add(Text($"{destination} · {connection.Model.DisplayName}"));
+            preview.Children.Add(Text($"{destination} · {connection.Model.DisplayName}" +
+                (connection.Effort is { } effort ? $" · {effort} effort" : "")));
         preview.Children.Add(Text("The request sends selected event types, timestamps, diagnostic codes, related observations and summary statistics to OpenAI. Local names are replaced by aliases. Raw messages, XML and log files stay on this PC."));
         if (evidence.OmittedRecordCount > 0)
         {
@@ -140,7 +145,7 @@ public sealed partial class MainWindow
                 ? await chatGpt.GetAccessTokenAsync(connection.AccountId, request.Token)
                 : apiKeyForSession ?? throw new InvalidOperationException("No API key is configured for this session.");
             var result = await responses.AnalyzeAsync(connection.Kind, credential, connection.Model.Id,
-                evidence.Json, evidence.References, request.Token);
+                evidence.Json, evidence.References, request.Token, connection.Effort);
             return request.IsCancellationRequested ? null : result;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)

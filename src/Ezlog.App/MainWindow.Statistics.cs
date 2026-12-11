@@ -224,11 +224,12 @@ public sealed partial class MainWindow
             + $"{result.AffectedDays:N0} {(result.AffectedDays == 1 ? "day" : "days")}"));
         if (result.First is { } first && result.Latest is { } last)
             target.Children.Add(Text($"First {LocalStamp(first)}  ·  Latest {LocalStamp(last)}", secondary: true));
-        target.Children.Add(Action("Open in Timeline", (_, _) =>
+        var timeline = IconButton("Open in Timeline", "\uE823");
+        timeline.Click += (_, _) =>
             OpenTimeline(new DrillFilter(title, row.Category, row.Key.EntityKey,
-                Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity))));
+                Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity));
 
-        AddDiagnosticActions(target, selected, snapshot, findings, range, result);
+        AddDiagnosticActions(target, selected, snapshot, findings, range, result, timeline);
         AddDiagnosis(target, selected, snapshot, findings);
         AddEventGroups(target, result);
         if (result.Buckets.Count > 0)
@@ -278,8 +279,8 @@ public sealed partial class MainWindow
                 var latest = group.Incidents[0];
                 var earliest = group.Incidents[^1];
                 var dates = $"{earliest.Timestamp.ToLocalTime():ddd d MMM, HH:mm:ss}–{latest.Timestamp.ToLocalTime():HH:mm:ss}";
-                content.Children.Add(Action($"{latest.Title} ×{group.Incidents.Count} · {dates}", (_, _) =>
-                    DrillTo(group.Incidents.Select(item => item.Key), latest.Title)));
+                content.Children.Add(EventAction(latest, $"{group.Incidents.Count:N0} events · {dates}", (_, _) =>
+                    DrillTo(group.Incidents.Select(item => item.Key), IncidentDescription.Headline(latest))));
             }
             if (groups > 12)
                 content.Children.Add(Action("Open all events in bursts", (_, _) =>
@@ -375,10 +376,10 @@ public sealed partial class MainWindow
                     var nearbyCount = group.Matches.Select(pair => pair.NearbyIncidentKey).Distinct().Count();
                     var selectedCount = group.Matches.Select(pair => pair.IncidentKey).Distinct().Count();
                     var label = group.Matches.Count == 1
-                        ? $"{neighbor.Title} · {DescribeOffset(match.Offset)} · {LocalStamp(selected.Timestamp)}"
-                        : $"{neighbor.Title} ×{nearbyCount:N0} · near {selectedCount:N0} {(selectedCount == 1 ? "event" : "events")}"
+                        ? $"{DescribeOffset(match.Offset)} · {LocalStamp(selected.Timestamp)}"
+                        : $"{nearbyCount:N0} occurrences · near {selectedCount:N0} {(selectedCount == 1 ? "event" : "events")}"
                             + $" · closest {DescribeOffset(match.Offset)} · {LocalStamp(group.Incidents[0].Timestamp)}";
-                    detail.Children.Add(Action(label, (_, _) =>
+                    detail.Children.Add(EventAction(neighbor, label, (_, _) =>
                         DrillTo(group.Incidents.Select(item => item.Key), "Nearby events",
                             new DateRange(group.Incidents[0].Timestamp, group.Incidents[^1].Timestamp.AddTicks(1)), neighbor.Key)));
                 }

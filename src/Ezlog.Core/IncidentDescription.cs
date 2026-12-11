@@ -2,13 +2,26 @@ namespace Ezlog.Core;
 
 public sealed record IncidentDescription(string Summary, string? Affected, string Preview, IReadOnlyList<string> Details)
 {
+    public static string Headline(Incident incident)
+    {
+        if (incident.Kind == "Disk operation retried")
+            return incident.EntityName is { } disk
+                ? $"Windows retried an operation on {disk}" : "Windows retried a disk operation";
+
+        if (incident.Kind == "Windows record" && incident.Records.FirstOrDefault()?.Message is { } message &&
+            message.Split(['\r', '\n'], 2, StringSplitOptions.TrimEntries)[0] is { Length: > 0 } firstLine)
+            return firstLine.Length <= 120 ? firstLine : firstLine[..117].TrimEnd() + "…";
+
+        return incident.Title;
+    }
+
     public static IncidentDescription Create(Incident incident)
     {
         var lines = incident.Description.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var summary = lines.FirstOrDefault() ?? incident.Kind;
         var details = lines.Skip(1).ToArray();
         var affected = incident.EntityName;
-        var context = affected is not null && !incident.Title.Contains(affected, StringComparison.OrdinalIgnoreCase)
+        var context = affected is not null && !Headline(incident).Contains(affected, StringComparison.OrdinalIgnoreCase)
             ? affected : null;
         var clue = incident.Kind switch
         {

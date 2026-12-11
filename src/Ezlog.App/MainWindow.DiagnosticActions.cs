@@ -12,51 +12,41 @@ public sealed partial class MainWindow
 
     private void AddDiagnosticActions(StackPanel panel, IReadOnlyList<Incident> selected,
         IReadOnlyList<Incident> snapshot, IReadOnlyList<CauseFinding> findings, DateRange selectionRange,
-        StatisticsReport? statistics = null)
+        StatisticsReport? statistics = null, Button? openTimeline = null)
     {
         if (!selected.Any(item => item.Records.Count > 0))
+        {
+            if (openTimeline is not null)
+                panel.Children.Add(openTimeline);
             return;
+        }
 
-        var analyze = Action(AnalysisActionLabel(), async (sender, _) =>
+        var analyze = IconButton(AnalysisActionLabel(), "\uE721");
+        analyze.Click += async (sender, _) =>
         {
             await AnalyzeDiagnosticsAsync(selected, snapshot, findings, selectionRange, statistics, previewOnly: false);
             UpdateAnalysisAction((Button)sender);
-        });
-        panel.Children.Add(analyze);
-        panel.Children.Add(Action("Export analysis prompt", async (_, _) =>
-            await ExportDiagnosticPromptAsync(selected, snapshot, findings, selectionRange, statistics)));
-        var options = new Button { Content = "Analysis options" };
+        };
+        var export = IconButton("Export analysis prompt", "\uE898");
+        export.Click += async (_, _) =>
+            await ExportDiagnosticPromptAsync(selected, snapshot, findings, selectionRange, statistics);
+        var options = IconButton("Analysis options", "\uE712", iconOnly: true);
         var menu = new MenuFlyout();
         var preview = new MenuFlyoutItem { Text = "Preview shared evidence" };
         preview.Click += async (_, _) =>
             await AnalyzeDiagnosticsAsync(selected, snapshot, findings, selectionRange, statistics, previewOnly: true);
         var connections = new MenuFlyoutItem { Text = "Manage OpenAI connection" };
-        connections.Click += async (_, _) =>
-        {
-            if (diagnosticDialogActive)
-                return;
-            diagnosticDialogActive = true;
-            try
-            {
-                await ConfigureAnalysisConnectionAsync(lifetime.Token);
-                UpdateAnalysisAction(analyze);
-            }
-            finally
-            {
-                diagnosticDialogActive = false;
-            }
-        };
+        connections.Click += (_, _) => OpenAnalysisSettings();
         menu.Items.Add(preview);
         menu.Items.Add(connections);
         options.Flyout = menu;
-        panel.Children.Add(options);
+        panel.Children.Add(openTimeline is null
+            ? ButtonRow(analyze, export, options) : ButtonRow(openTimeline, analyze, export, options));
     }
 
     private void UpdateAnalysisAction(Button button)
     {
-        var label = AnalysisActionLabel();
-        button.Content = Text(label);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        SetButtonLabel(button, AnalysisActionLabel(), "\uE721");
     }
 
     private Task<DiagnosticBundle> CollectDiagnosticBundleAsync(IReadOnlyList<Incident> selected,

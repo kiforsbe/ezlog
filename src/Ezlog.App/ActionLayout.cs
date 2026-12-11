@@ -1,0 +1,127 @@
+using Ezlog.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
+
+namespace Ezlog.App;
+
+public sealed partial class MainWindow
+{
+    private static Button IconButton(string label, string glyph, bool iconOnly = false)
+    {
+        var button = new Button { HorizontalAlignment = HorizontalAlignment.Left };
+        SetButtonLabel(button, label, glyph, iconOnly);
+        return button;
+    }
+
+    private static void SetButtonLabel(Button button, string label, string glyph, bool iconOnly = false)
+    {
+        var icon = new FontIcon { Glyph = glyph, FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+        if (iconOnly)
+            button.Content = icon;
+        else
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            content.Children.Add(icon);
+            content.Children.Add(Text(label));
+            button.Content = content;
+        }
+
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
+    }
+
+    private static Panel ButtonRow(params Button[] buttons)
+    {
+        var row = new ActionRow();
+        foreach (var button in buttons)
+            row.Children.Add(button);
+        return row;
+    }
+
+    private static FrameworkElement EventMetadata(IncidentSeverity severity, string text)
+    {
+        if (severity == IncidentSeverity.Routine)
+            return Text(text, secondary: true);
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(SeverityIcon(severity));
+        var label = Text(severity.ToString(), secondary: true);
+        Grid.SetColumn(label, 1);
+        row.Children.Add(label);
+        var metadata = Text(text, secondary: true);
+        Grid.SetColumn(metadata, 2);
+        row.Children.Add(metadata);
+        return row;
+    }
+
+    private static FontIcon SeverityIcon(IncidentSeverity severity) => new()
+    {
+        Glyph = severity switch
+        {
+            IncidentSeverity.Critical or IncidentSeverity.Error => "\uE783",
+            IncidentSeverity.Warning => "\uE7BA",
+            _ => "\uE946"
+        },
+        FontSize = 14,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private static Button EventAction(Incident incident, string metadata, RoutedEventHandler handler)
+    {
+        var headline = IncidentDescription.Headline(incident);
+        var severity = IncidentSeverityClassifier.Classify(incident);
+        var content = new StackPanel { Spacing = 3 };
+        content.Children.Add(Text(headline));
+        content.Children.Add(EventMetadata(severity, metadata));
+        var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(button, severity == IncidentSeverity.Routine
+            ? $"{headline}, {metadata}" : $"{headline}, {severity}, {metadata}");
+        button.Click += handler;
+        return button;
+    }
+
+    private sealed partial class ActionRow : Panel
+    {
+        private const double Gap = 8;
+
+        protected override Size MeasureOverride(Size availableSize) => Layout(availableSize.Width, arrange: false);
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            Layout(finalSize.Width, arrange: true);
+            return finalSize;
+        }
+
+        private Size Layout(double width, bool arrange)
+        {
+            double x = 0, y = 0, height = 0, desiredWidth = 0;
+            foreach (var child in Children.OfType<FrameworkElement>())
+            {
+                if (child.Visibility == Visibility.Collapsed)
+                    continue;
+                if (!arrange)
+                    child.Measure(new Size(width, double.PositiveInfinity));
+                var size = child.DesiredSize;
+                if (x > 0 && x + size.Width > width)
+                {
+                    x = 0;
+                    y += height + Gap;
+                    height = 0;
+                }
+
+                if (arrange)
+                    child.Arrange(new Rect(x, y, size.Width, size.Height));
+                desiredWidth = Math.Max(desiredWidth, x + size.Width);
+                x += size.Width + Gap;
+                height = Math.Max(height, size.Height);
+            }
+
+            return new Size(desiredWidth, y + height);
+        }
+    }
+}

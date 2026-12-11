@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private bool ready;
     private bool syncingControls;
     private bool showingStatistics;
+    private bool showingSettings;
     private bool narrow;
     private int acceptedRangeIndex = 1;
     private DrillFilter? drill;
@@ -72,13 +73,28 @@ public sealed partial class MainWindow : Window
         if (!ready)
             return;
 
+        showingSettings = args.IsSettingsSelected;
         showingStatistics = ReferenceEquals(args.SelectedItem, StatisticsNavigation);
-        TimelinePage.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
+        TimelinePage.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
         StatisticsPage.Visibility = showingStatistics ? Visibility.Visible : Visibility.Collapsed;
-        MarkButton.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
+        SettingsPage.Visibility = showingSettings ? Visibility.Visible : Visibility.Collapsed;
+        DashboardFilters.Visibility = DashboardStatus.Visibility = showingSettings ? Visibility.Collapsed : Visibility.Visible;
+        MarkButton.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
         SearchBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
         TopicBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
+        if (showingSettings)
+        {
+            PageHeading.Text = "Settings";
+            FilterChip.Visibility = CustomRangeText.Visibility = Visibility.Collapsed;
+            if (SettingsContent.Children.Count == 0)
+                BuildAnalysisSettings();
+            else
+                refreshAnalysisSettings?.Invoke();
+            return;
+        }
+
         PageHeading.Text = showingStatistics ? "Statistics" : "Timeline";
+        CustomRangeText.Visibility = acceptedRangeIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
         ApplyDashboardFilter();
         RefreshVisiblePage();
     }
@@ -112,6 +128,9 @@ public sealed partial class MainWindow : Window
 
     private void RefreshVisiblePage()
     {
+        if (showingSettings)
+            return;
+
         if (showingStatistics)
             RefreshStatistics();
         else

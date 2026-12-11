@@ -181,6 +181,23 @@ static void EventPreviews()
     var storage = IncidentDescription.Create(entries["Disk operation retried"]);
     Expect(storage.Affected == "Disk 2" && storage.Preview.Contains("Disk 2") &&
         storage.Summary.Contains("first attempt"), "Identify the disk and explain what a retry means");
+    Expect(IncidentDescription.Headline(entries["Disk operation retried"]) == "Windows retried an operation on Disk 2",
+        "State what happened before recurrence information");
+    Expect(IncidentSeverityClassifier.Classify(entries["App crash"]) == IncidentSeverity.Error &&
+        IncidentSeverityClassifier.Classify(entries["Disk operation retried"]) == IncidentSeverity.Warning,
+        "Distinguish a crash from a successful retry even when Windows did not supply a level");
+
+    var unknown = Record("System", "Example provider", 999, 3, At(2), ("WindowsLevel", "4")) with
+    {
+        Message = "The device changed its configuration.\nVerbose provider details"
+    };
+    var routine = Record("ezlog/Device", "Ezlog.USB", 1, 4, At(2), ("WindowsLevel", "4"));
+    var additional = IncidentBuilder.Build([unknown, routine]).ToDictionary(item => item.Kind);
+    Expect(IncidentDescription.Headline(additional["Windows record"]) == "The device changed its configuration." &&
+        IncidentSeverityClassifier.Classify(additional["Windows record"]) == IncidentSeverity.Information,
+        "Use the readable event message and reported severity for unknown providers");
+    Expect(IncidentSeverityClassifier.Classify(additional["USB connected"]) == IncidentSeverity.Routine,
+        "A known routine connection does not need an information icon");
 }
 
 static void GroupedStatistics()

@@ -23,13 +23,15 @@ internal static class DiagnosticResponsesChecks
             Check(request.Headers.Authorization?.Parameter == Token, "model discovery uses the selected account token");
             return Json("""
                 {"models":[{"slug":"hidden","visibility":"hidden","display_name":"Hidden"},
-                    {"slug":"gpt-fixture","visibility":"list","display_name":"Fixture model"}]}
+                    {"slug":"gpt-fixture","visibility":"list","display_name":"Fixture model",
+                     "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"unknown"}]}]}
                 """);
         });
         using (var http = new HttpClient(catalogHandler))
         {
             var models = await new DiagnosticResponsesClient(http).ListModelsAsync(DiagnosticConnectionKind.ChatGptPlan, Token);
             Check(models is [{ Id: model, DisplayName: "Fixture model" }], "only account-visible ChatGPT models are shown");
+            Check(models[0].Efforts.SequenceEqual(["low", "high"]), "model discovery preserves advertised effort choices");
         }
 
         using (var http = new HttpClient(new Reply((_, _) => Task.FromResult(Json("""
@@ -79,6 +81,7 @@ internal static class DiagnosticResponsesChecks
             Check(root.GetProperty("model").GetString() == model && !root.GetProperty("store").GetBoolean() &&
                 root.GetProperty("stream").GetBoolean(), "ChatGPT uses streaming inference without response storage");
             Check(root.GetProperty("input").ValueKind == JsonValueKind.Array && !root.TryGetProperty("max_output_tokens", out _) &&
+                !root.TryGetProperty("reasoning", out _) &&
                 !root.TryGetProperty("tools", out _) && root.GetProperty("text").GetProperty("format").GetProperty("strict").GetBoolean(),
                 "the ChatGPT request uses the documented input shape and requests structured output without tools");
             return Sse(Delta(output[..30]) + Delta(output[30..]) + Completed());
@@ -94,14 +97,15 @@ internal static class DiagnosticResponsesChecks
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             Check(request.Headers.Authorization?.Parameter == Key &&
-                body.RootElement.GetProperty("max_output_tokens").GetInt32() > 0,
-                "API-key analysis explicitly uses its separate credential and output limit");
+                body.RootElement.GetProperty("max_output_tokens").GetInt32() > 0 &&
+                body.RootElement.GetProperty("reasoning").GetProperty("effort").GetString() == "high",
+                "API-key analysis uses its separate credential, output limit and selected reasoning effort");
             return Sse(Completed(Report(null)));
         });
         using (var http = new HttpClient(api))
         {
             var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.OpenAiApiKey, Key,
-                model, "{}", Allowed);
+                model, "{}", Allowed, effort: "high");
             Check(result.InsufficientEvidence && result.RankedCauses.Count == 0, "an honest insufficient-evidence result is preserved");
         }
 

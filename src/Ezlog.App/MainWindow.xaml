@@ -7,7 +7,7 @@
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
-    <NavigationView x:Name="Navigation" PaneDisplayMode="Top" IsSettingsVisible="False"
+    <NavigationView x:Name="Navigation" PaneDisplayMode="Top"
         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
         SelectionChanged="Navigation_SelectionChanged">
         <NavigationView.MenuItems>
@@ -47,7 +47,7 @@
                         </StackPanel>
                     </Button>
                 </Grid>
-                <Grid ColumnSpacing="8">
+                <Grid x:Name="DashboardFilters" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*" />
                         <ColumnDefinition Width="Auto" />
@@ -108,11 +108,18 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{x:Bind Time, Mode=OneWay}" VerticalAlignment="Center"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="17" VerticalAlignment="Center"
+                                        <FontIcon Grid.Column="1" Glyph="&#xE783;" FontSize="17" VerticalAlignment="Center"
+                                            Visibility="{x:Bind IsCriticalOrError, Mode=OneWay}"
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                        <FontIcon Grid.Column="1" Glyph="&#xE7BA;" FontSize="17" VerticalAlignment="Center"
+                                            Visibility="{x:Bind IsWarning, Mode=OneWay}"
+                                            Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                        <FontIcon Grid.Column="1" Glyph="&#xE946;" FontSize="17" VerticalAlignment="Center"
+                                            Visibility="{x:Bind IsInformation, Mode=OneWay}"
                                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         <StackPanel Grid.Column="2" Spacing="2">
                                             <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                TextTrimming="CharacterEllipsis" />
+                                                TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2" />
                                             <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis"
                                                 TextWrapping="Wrap" MaxLines="2"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -195,14 +202,25 @@
                     </ScrollViewer>
                 </Border>
             </Grid>
-            <Grid Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
+            <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" Padding="24,0,24,24">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MaxWidth="680" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="SettingsContent" Spacing="12" />
+                </Grid>
+            </ScrollViewer>
+            <Grid x:Name="DashboardStatus" Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="CoverageButton" Content="Source coverage" Click="CoverageButton_Click"
-                    VerticalAlignment="Center" Padding="8,4" />
+                <Button x:Name="CoverageButton" Click="CoverageButton_Click" AutomationProperties.Name="Source coverage"
+                    ToolTipService.ToolTip="Source coverage" VerticalAlignment="Center" Padding="8,4">
+                    <FontIcon Glyph="&#xE946;" FontSize="16" />
+                </Button>
                 <TextBlock x:Name="StatusLine" Grid.Column="1" VerticalAlignment="Center"
                     TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     AutomationProperties.LiveSetting="Polite" />

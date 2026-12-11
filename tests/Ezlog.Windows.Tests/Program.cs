@@ -1,10 +1,46 @@
 using Ezlog.Core;
 using Ezlog.Windows;
 using Ezlog.Windows.Tests;
+using Microsoft.Win32;
 
 ServicingChecks.Run();
 ServicingChecks.CheckGraphicsDebuggerOutput();
 ChatGptConnectionChecks.Run();
+CheckDiagnosticPreferences();
+
+static void CheckDiagnosticPreferences()
+{
+    var path = $@"Software\ezlog\Test-{Guid.NewGuid():N}";
+    try
+    {
+        using (var key = Registry.CurrentUser.CreateSubKey(path))
+        {
+            key.SetValue("Account", "test-account");
+            key.SetValue("Model", "gpt-5.5");
+            key.SetValue("ModelName", "GPT-5.5");
+            key.SetValue("SharingPolicy", 1);
+        }
+        var storage = new DiagnosticAnalysisPreferences(path);
+        var legacy = storage.Load();
+        Equal("gpt-5.5", legacy?.Connection?.Model.Id, "Read the previously saved ChatGPT model");
+        Equal(1, legacy?.AcceptedSharingPolicy, "Read legacy sharing approval");
+
+        var model = new DiagnosticModel("gpt-6.2-sol", "GPT-6.2 Sol") { Efforts = ["low", "max"] };
+        var selected = new AnalysisConnection(DiagnosticConnectionKind.OpenAiApiKey, "test-session", model, "max");
+        Equal(true, storage.Save(new(selected, 0)), "Save API model and effort");
+        var restored = new DiagnosticAnalysisPreferences(path).Load()?.Connection;
+        Equal(DiagnosticConnectionKind.OpenAiApiKey, restored?.Kind, "Restore API provider across launches");
+        Equal(model.Id, restored?.Model.Id, "Restore the selected API model across launches");
+        Equal("max", restored?.Effort, "Restore the selected effort across launches");
+        Equal("low,max", string.Join(",", restored?.Model.Efforts ?? []), "Restore the saved model's advertised choices");
+        Equal(true, storage.Save(new(null, 0)), "Clear the saved model");
+        Equal(null, storage.Load()?.Connection, "Clearing a new setting does not resurrect legacy preferences");
+    }
+    finally
+    {
+        Registry.CurrentUser.DeleteSubKey(path, throwOnMissingSubKey: false);
+    }
+}
 
 var usb = new UsbInterfaceState();
 var officeHeadset = new UsbDeviceIdentity("container-a", "USB headset", true);
