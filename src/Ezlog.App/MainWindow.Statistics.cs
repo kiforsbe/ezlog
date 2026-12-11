@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         new(Categories.Devices, "Device activity"),
         new(Categories.Network, "Network activity"),
         new(Categories.Updates, "Windows updates"),
-        new(Categories.Storage, "Storage warnings"),
+        new(Categories.Storage, "Storage activity"),
         new(Categories.Power, "Power and restarts"),
         new(Categories.Display, "Display"),
         new(Categories.Memory, "Memory"),
@@ -49,8 +49,7 @@ public sealed partial class MainWindow
 
     private void RefreshStatistics(bool rebuildDetail = true)
     {
-        var severity = SelectedSeverity;
-        var active = incidents.Where(item => range.Contains(item.Timestamp) && IncidentSeverityClassifier.Matches(item, severity)).ToArray();
+        var active = incidents.Where(item => range.Contains(item.Timestamp) && MatchesEventFilters(item)).ToArray();
         var projected = new List<StatisticRow>();
         foreach (var group in StatisticGroups)
         {
@@ -173,7 +172,7 @@ public sealed partial class MainWindow
 
         var snapshot = incidents;
         var activeRange = range;
-        var severity = SelectedSeverity;
+        var severities = selectedSeverities;
         var sourceCoverage = CurrentCoverage();
         var available = loadedRange;
         try
@@ -181,7 +180,7 @@ public sealed partial class MainWindow
             var analysis = await Task.Run(() =>
             {
                 var report = IncidentStatistics.Build(snapshot, activeRange, row.Category,
-                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity, severity);
+                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity, severities);
                 var keys = report.IncidentKeys.ToHashSet(StringComparer.Ordinal);
                 var selected = snapshot.Where(item => keys.Contains(item.Key)).ToArray();
                 return (Report: report, Selected: selected, Findings: IncidentAnalysis.Analyze(snapshot, selected, activeRange));

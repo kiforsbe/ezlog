@@ -68,10 +68,8 @@
                         <ComboBoxItem Content="Last 7 days" />
                         <ComboBoxItem Content="Custom range…" />
                     </ComboBox>
-                    <ComboBox x:Name="TopicBox" Grid.Column="2" AutomationProperties.Name="Event topic"
-                        SelectionChanged="TopicBox_SelectionChanged" />
-                    <ComboBox x:Name="SeverityBox" Grid.Column="3" AutomationProperties.Name="Event severity"
-                        SelectionChanged="SeverityBox_SelectionChanged" />
+                    <DropDownButton x:Name="TopicBox" Grid.Column="2" AutomationProperties.Name="Event topics" />
+                    <DropDownButton x:Name="SeverityBox" Grid.Column="3" AutomationProperties.Name="Event severity" />
                 </Grid>
                 <HyperlinkButton x:Name="CustomRangeText" Visibility="Collapsed"
                     Click="EditRange_Click" AutomationProperties.Name="Edit the custom date range" />

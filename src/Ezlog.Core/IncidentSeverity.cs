@@ -4,8 +4,8 @@ public enum IncidentSeverity { Routine, Information, Warning, Error, Critical }
 
 public static class IncidentSeverityClassifier
 {
-    public static bool Matches(Incident incident, IncidentSeverity? severity) =>
-        severity is null || Classify(incident) == severity;
+    public static bool Matches(Incident incident, IReadOnlySet<IncidentSeverity>? severities) =>
+        severities is null || severities.Contains(Classify(incident));
 
     public static IncidentSeverity Classify(Incident incident) => incident.Kind switch
     {

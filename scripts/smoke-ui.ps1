@@ -64,20 +64,23 @@ function Select-Control($element) {
     throw 'The target exposes neither Select nor Invoke through UI Automation.'
 }
 
-function Select-Severity([string] $severity) {
-    $picker = Wait-For 'the severity filter' { Find-Control 'Event severity' }
-    $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    $item = Wait-For "the $severity severity option" {
-        $condition = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::NameProperty, $severity)
-        foreach ($candidate in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-            $pattern = $null
-            if ($candidate.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $pattern)) {
-                return $candidate
-            }
+function Set-EventFilter([string] $filter, [string[]] $choices = @(), [switch] $All) {
+    Select-Control (Wait-For "the $filter filter" { Find-Control $filter })
+    $action = if ($All) { 'Select all' } else { 'Clear all' }
+    Select-Control (Wait-For "$action in $filter" { Find-Control $action })
+    foreach ($choice in $choices) {
+        $check = Wait-For "the $choice checkbox" {
+            $condition = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty, $choice),
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::CheckBox))
+            $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
         }
+        $check.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     }
-    Select-Control $item
+    Select-Control (Wait-For "Done in $filter" { Find-Control 'Done' })
 }
 
 function Test-DiagnosticArchive([string] $expectedKind, [int] $expectedCount, [string] $channel, [int] $expectedId) {
@@ -177,19 +180,23 @@ try {
 
     $diskTitle = 'Windows retried an operation on Disk 2'
     $diskRow = '^.+, ' + [regex]::Escape($diskTitle) + ', An operation on Disk 2[^\r\n]*, Warning$'
-    Select-Severity 'Information'
+    Set-EventFilter 'Event severity' @('Information')
     $null = Wait-For 'the graphics report with the repeat note below its headline' {
         Find-Control '(?s)^.+, Windows captured a graphics diagnostic .*Same report logged 2 times, Information$' -Regex
     }
     if (Find-Control $diskTitle) { throw 'A warning was visible while filtering to Information.' }
-    Select-Severity 'Warning'
-    $null = Wait-For 'the disk group matching Warning' { Find-Control "Expand 3 events: $diskTitle" }
-    if (Find-Control 'Same report logged 2 times') { throw 'An informational report was visible while filtering to Warning.' }
-    Select-Control (Wait-For 'Statistics with the active Warning filter' { Find-Control 'Statistics' })
-    $null = Wait-For 'the warning-only storage count' { Find-Control '^Storage warnings, 3 events' -Regex }
-    if (Find-Control '^App crashes,' -Regex) { throw 'Statistics included errors while the Warning filter was active.' }
-    Select-Control (Wait-For 'Timeline with the retained filter' { Find-Control 'Timeline' })
-    Select-Severity 'All severities'
+    Set-EventFilter 'Event severity' @('Information','Warning')
+    Set-EventFilter 'Event topics' @('Storage','Display')
+    $null = Wait-For 'the disk group matching Storage and Warning' { Find-Control "Expand 3 events: $diskTitle" }
+    $null = Wait-For 'the report matching Display and Information' { Find-Control 'Same report logged 2 times' }
+    if (Find-Control 'Photo Editor closed unexpectedly') { throw 'A crash was visible under the combined filters.' }
+    Select-Control (Wait-For 'Statistics with the active filters' { Find-Control 'Statistics' })
+    $null = Wait-For 'the filtered storage count' { Find-Control '^Storage activity, 3 events' -Regex }
+    $null = Wait-For 'the filtered display count' { Find-Control '^Display, 2 events' -Regex }
+    if (Find-Control 'Memory,.*events' -Regex) { throw 'Statistics included a topic outside the selection.' }
+    Select-Control (Wait-For 'Timeline with the retained filters' { Find-Control 'Timeline' })
+    Set-EventFilter 'Event topics' -All
+    Set-EventFilter 'Event severity' -All
     $expand = Wait-For 'the collapsed disk retry group' { Find-Control "Expand 3 events: $diskTitle" }
     $null = Wait-For 'the affected disk and explanation in the timeline row' {
         Find-Control 'Disk 2.*first attempt' -Regex
@@ -264,7 +271,7 @@ try {
     $null = Wait-For 'the recorded crash mechanism in Statistics' { Find-Control 'Invalid memory access' }
     $null = Wait-For 'the recurring fault in Statistics' { Find-Control 'Recurring fault in render.dll' }
 
-    Select-Control (Wait-For 'storage statistics' { Find-Control '^Storage warnings, 3 events' -Regex })
+    Select-Control (Wait-For 'storage statistics' { Find-Control '^Storage activity, 3 events' -Regex })
     $burst = Wait-For 'the three matching events grouped in Statistics' { Find-Control '3 events in 1 short burst' }
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     do {

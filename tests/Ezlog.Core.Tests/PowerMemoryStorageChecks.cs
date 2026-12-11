@@ -54,6 +54,16 @@ internal static class PowerMemoryStorageChecks
         if (partitions.Single(item => item.Key == healthy.Key).Kind != "Volume checked" ||
             partitions.Single(item => item.Key == unhealthy.Key).Kind != "File system needs attention")
             throw new InvalidOperationException("NTFS 98 health results must distinguish successful checks from reported action.");
+        if (partitions.Single(item => item.Key == healthy.Key).Title != "C: file system check · No issues found" ||
+            partitions.Single(item => item.Key == unhealthy.Key).Title != "D: file system check · Needs attention")
+            throw new InvalidOperationException("The volume check headline must show the recorded drive and the result.");
+        var snapshot = Record("Microsoft-Windows-Ntfs", 98, 0, 16, 25, ("CorruptionActionState", "0"),
+            ("DriveName", "??"), ("DeviceName", @"\Device\HarddiskVolumeShadowCopy15"));
+        var snapshotCheck = IncidentBuilder.Build([snapshot]).Single();
+        if (snapshotCheck.Title != "Shadow copy 15 file system check · No issues found" ||
+            snapshotCheck.Description.Contains("Volume: ??") ||
+            !snapshotCheck.Description.Contains("Windows did not record a drive letter"))
+            throw new InvalidOperationException("A shadow copy should be identified from the logged path without inventing its source drive.");
         if (IncidentAnalysis.Analyze(partitions, [partitions.Single(item => item.Key == healthy.Key)], Range).Count != 0)
             throw new InvalidOperationException("A healthy NTFS volume check cannot be evidence of a fault.");
         var undocumented = Record("Microsoft-Windows-Ntfs", 98, 0, 15, 25, ("CorruptionActionState", "4456540"),

@@ -13,7 +13,6 @@ public sealed partial class MainWindow : Window
     private static readonly TimeSpan NearbyWindow = TimeSpan.FromMinutes(5);
     private static readonly TopicChoice[] Topics =
     [
-        new(null, "All topics"),
         new(Categories.Apps, "Apps"),
         new(Categories.Devices, "Devices"),
         new(Categories.Storage, "Storage"),
@@ -50,13 +49,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new global::Windows.Graphics.SizeInt32(1240, 810));
         TimelineList.ItemsSource = timelineRows;
         StatisticsList.ItemsSource = statisticRows;
-        foreach (var topic in Topics)
-            TopicBox.Items.Add(new ComboBoxItem { Content = topic.Label, Tag = topic.Category });
-        TopicBox.SelectedIndex = 0;
-        SeverityBox.Items.Add(new ComboBoxItem { Content = "All severities" });
-        foreach (var severity in Enum.GetValues<IncidentSeverity>().Reverse())
-            SeverityBox.Items.Add(new ComboBoxItem { Content = severity.ToString(), Tag = severity });
-        SeverityBox.SelectedIndex = 0;
+        InitializeEventFilters();
         RangeBox.SelectedIndex = acceptedRangeIndex;
         Navigation.SelectedItem = TimelineNavigation;
         Closed += (_, _) => StopCollection();
@@ -85,7 +78,6 @@ public sealed partial class MainWindow : Window
         DashboardFilters.Visibility = DashboardStatus.Visibility = showingSettings ? Visibility.Collapsed : Visibility.Visible;
         MarkButton.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
         SearchBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
-        TopicBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
         if (showingSettings)
         {
             PageHeading.Text = "Settings";
@@ -338,7 +330,7 @@ public sealed partial class MainWindow : Window
     private static string TopicLabel(string category) =>
         Topics.FirstOrDefault(topic => topic.Category == category)?.Label ?? category;
 
-    private sealed record TopicChoice(string? Category, string Label);
+    private sealed record TopicChoice(string Category, string Label);
 
     private sealed record DrillFilter(string Label, string? Category, string? EntityKey,
         IReadOnlySet<string>? Keys = null, DateRange? Interval = null, string? Kind = null, bool UnknownEntity = false);

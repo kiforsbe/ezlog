@@ -381,7 +381,7 @@ public sealed partial class MainWindow
         if (marks.Count > 250)
             marks.RemoveAt(0);
 
-        if (!range.Contains(now) || drill is not null || TopicBox.SelectedIndex > 0 || !string.IsNullOrWhiteSpace(SearchBox.Text))
+        if (!range.Contains(now) || drill is not null || !string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             drill = null;
             ResetTimelineControls();
@@ -389,6 +389,13 @@ public sealed partial class MainWindow
             range = EndingNow(TimeSpan.FromDays(1));
             ApplyDashboardFilter();
         }
+
+        syncingControls = true;
+        if (selectedTopics is { } topics && !topics.Contains(Categories.Markers))
+            showAllTopics();
+        if (!IncidentSeverityClassifier.Matches(marker, selectedSeverities))
+            showAllSeverities();
+        syncingControls = false;
 
         pendingTimelineKey = marker.Key;
         RequestInterpretation();

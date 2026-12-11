@@ -218,13 +218,18 @@ static void GroupedStatistics()
     Expect(group.Incidents.Select(item => item.Key).ToHashSet().SetEquals(incidents.Select(item => item.Key)),
         "Grouped analysis links to the exact events it describes");
     var errors = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
-        severity: IncidentSeverity.Error);
+        severities: new HashSet<IncidentSeverity> { IncidentSeverity.Error });
     Expect(errors.Count == 2 && errors.Nearby.Single().Matches.Count == 4,
         "Severity narrows the counted events without dropping nearby context of a different severity");
     var warnings = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
-        severity: IncidentSeverity.Warning);
+        severities: new HashSet<IncidentSeverity> { IncidentSeverity.Warning });
     Expect(warnings.Count == 2 && warnings.IncidentKeys.Count == 2 && warnings.Buckets.Sum(bucket => bucket.Count) == 2,
         "Filtered totals, drill-down keys and chart buckets count the same severity");
+    var both = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
+        severities: new HashSet<IncidentSeverity> { IncidentSeverity.Error, IncidentSeverity.Warning });
+    var none = IncidentStatistics.Build(incidents, new DateRange(At(2), At(3)), "", null, TimeZoneInfo.Utc,
+        severities: new HashSet<IncidentSeverity>());
+    Expect(both.Count == 4 && none.Count == 0, "Several checked severities are inclusive, and no checks show no events");
 }
 
 static void CauseAnalysis()

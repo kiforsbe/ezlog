@@ -28,23 +28,6 @@ public sealed partial class MainWindow
         searchTimer?.Start();
     }
 
-    private void TopicBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (ready && !syncingControls)
-            ResetTimelinePage();
-    }
-
-    private IncidentSeverity? SelectedSeverity => (SeverityBox.SelectedItem as ComboBoxItem)?.Tag as IncidentSeverity?;
-
-    private void SeverityBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!ready || syncingControls)
-            return;
-
-        rowLimit = PageSize;
-        RefreshVisiblePage();
-    }
-
     private void ClearFilter_Click(object sender, RoutedEventArgs e)
     {
         drill = null;
@@ -73,7 +56,6 @@ public sealed partial class MainWindow
     private void ResetTimelineControls()
     {
         syncingControls = true;
-        TopicBox.SelectedIndex = 0;
         SearchBox.Text = "";
         syncingControls = false;
         searchTimer?.Stop();
@@ -96,11 +78,14 @@ public sealed partial class MainWindow
     private void OpenTimeline(DrillFilter filter, string? select = null)
     {
         ResetTimelineControls();
-        if (SelectedSeverity is { } severity && filter.Keys is { } keys &&
-            incidents.Any(item => keys.Contains(item.Key) && !IncidentSeverityClassifier.Matches(item, severity)))
+        if (filter.Keys is { } keys && (selectedTopics is not null || selectedSeverities is not null))
         {
+            var linked = incidents.Where(item => keys.Contains(item.Key)).ToArray();
             syncingControls = true;
-            SeverityBox.SelectedIndex = 0;
+            if (selectedTopics is { } topics && linked.Any(item => !topics.Contains(item.Category)))
+                showAllTopics();
+            if (selectedSeverities is { } severities && linked.Any(item => !IncidentSeverityClassifier.Matches(item, severities)))
+                showAllSeverities();
             syncingControls = false;
         }
         drill = filter;
@@ -117,14 +102,13 @@ public sealed partial class MainWindow
     private IEnumerable<Incident> TimelineResults()
     {
         var date = drill?.Interval ?? range;
-        var category = drill?.Category ?? (TopicBox.SelectedItem as ComboBoxItem)?.Tag as string;
-        var severity = SelectedSeverity;
+        var category = drill?.Category;
         var search = SearchBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var incident in incidents)
         {
             if (!date.Contains(incident.Timestamp)
                 || (category is not null && incident.Category != category)
-                || !IncidentSeverityClassifier.Matches(incident, severity)
+                || !MatchesEventFilters(incident)
                 || (drill?.EntityKey is { } entity && !StringComparer.OrdinalIgnoreCase.Equals(incident.EntityKey, entity))
                 || (drill?.Keys is { } keys && !keys.Contains(incident.Key))
                 || (drill?.Kind is { } kind && incident.Kind != kind)

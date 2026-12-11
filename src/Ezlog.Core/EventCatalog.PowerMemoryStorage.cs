@@ -245,14 +245,48 @@ internal static partial class EventCatalog
             number = disk.ToString(CultureInfo.InvariantCulture);
         var drive = DisplayLabel(Field(record, "DriveName"));
         var location = DisplayLabel(Field(record, "DeviceName") ?? (record.Id == 129 ? Field(record, "param1") : null));
+        if (record.Id == 98)
+        {
+            if (drive is "?" or "??")
+                drive = null;
+            var volume = drive ?? DescribeVolumePath(location);
+            var result = kind switch
+            {
+                "Volume checked" => "No issues found",
+                "File system needs attention" => "Needs attention",
+                _ => "Result unclear"
+            };
+            var title = volume is null ? "Volume check" : $"{volume} file system check";
+            return Make(record, Categories.Storage, kind, $"{title} · {result}",
+                Describe(description, ("Volume", drive),
+                    ("Drive letter", drive is null ? "Windows did not record a drive letter for this check." : null),
+                    ("Storage path at the time", location),
+                    ("Reported check state", Field(record, "CorruptionActionState"))),
+                StableStorageIdentity(record), volume);
+        }
+
         var label = drive ?? (number is null ? null : $"Disk {number}") ?? location;
         if (record.Id == 153 && label is not null)
             description = $"An operation on {label} did not complete on the first attempt, so Windows retried it.";
         return Make(record, Categories.Storage, kind, label is null ? kind : $"{kind} · {label}",
             Describe(description, ("Volume", drive), ("Disk number at the time", number), ("Storage path at the time", location),
                 ("Block address", Field(record, "Lba", "LogicalBlockAddress")),
-                ("Status code", Field(record, "Status", "StatusCode", "Error")),
-                ("Reported check state", record.Id == 98 ? Field(record, "CorruptionActionState") : null)),
+                ("Status code", Field(record, "Status", "StatusCode", "Error"))),
             StableStorageIdentity(record), label);
+    }
+
+    private static string? DescribeVolumePath(string? path)
+    {
+        const string shadowPrefix = @"\Device\HarddiskVolumeShadowCopy";
+        const string volumePrefix = @"\Device\HarddiskVolume";
+        if (path is null)
+            return null;
+        if (path.StartsWith(shadowPrefix, StringComparison.OrdinalIgnoreCase) &&
+            uint.TryParse(path.AsSpan(shadowPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var shadow))
+            return $"Shadow copy {shadow}";
+        if (path.StartsWith(volumePrefix, StringComparison.OrdinalIgnoreCase) &&
+            uint.TryParse(path.AsSpan(volumePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var volume))
+            return $"Windows volume {volume}";
+        return null;
     }
 }
