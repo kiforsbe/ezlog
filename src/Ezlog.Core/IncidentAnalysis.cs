@@ -23,6 +23,8 @@ public sealed record CauseFinding(string Title, CauseBasis Basis, SymptomArea? A
     IReadOnlyList<string> IncidentKeys, IReadOnlyList<string> ContextKeys)
 {
     public IReadOnlyList<EventRecord>? EvidenceRecords { get; init; }
+    public FindingRole Role { get; init; }
+    public FindingSupport MaximumSupport { get; init; } = FindingSupport.Strong;
 }
 
 public static partial class IncidentAnalysis
@@ -48,7 +50,8 @@ public static partial class IncidentAnalysis
             if (MemoryGrowth(target, memorySamples) is { } growth)
                 observations.Add(growth);
             if (DirectReason(target) is { } recorded)
-                observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, []));
+                observations.Add(new(recorded.Title, CauseBasis.Recorded, AreaOf(target.Category), recorded.Why, target.Key, [],
+                    Role: recorded.Role));
 
             while (start < candidates.Length && target.Timestamp - candidates[start].Timestamp > PrecedingWindow)
                 start++;
@@ -72,12 +75,14 @@ public static partial class IncidentAnalysis
             }
         }
 
-        return observations.GroupBy(item => (item.Title, item.Basis, item.Area, item.Explanation))
+        return observations.GroupBy(item => (item.Title, item.Basis, item.Area, item.Explanation, item.Role, item.MaximumSupport))
             .Select(group => new CauseFinding(group.Key.Title, group.Key.Basis, group.Key.Area, group.Key.Explanation,
                 group.Select(item => item.TargetKey).Distinct().Count(),
                 group.Select(item => item.TargetKey).Concat(group.SelectMany(item => item.ContextKeys)).Distinct().ToArray(),
                 group.SelectMany(item => item.ContextKeys).Distinct().ToArray())
             {
+                Role = group.Key.Role,
+                MaximumSupport = group.Key.MaximumSupport,
                 EvidenceRecords = group.SelectMany(item => item.EvidenceRecords ?? []).DistinctBy(record => record.Key)
                     .OrderBy(record => record.Timestamp).ToArray()
             })
@@ -99,11 +104,11 @@ public static partial class IncidentAnalysis
             var module = EventCatalog.Field(target.Records[0], "ModuleName");
             yield return new($"Recurring fault in {module}", CauseBasis.Recurring, SymptomArea.App,
                 $"{target.EntityName ?? "The same app"} failed {matches.Length:N0} times in this module with the same exception code. The module identifies where the failure surfaced.",
-                group.Count(), matches, []);
+                group.Count(), matches, []) { Role = FindingRole.Pattern };
         }
     }
 
-    private static (string Title, string Why)? DirectReason(Incident target)
+    private static (string Title, string Why, FindingRole Role)? DirectReason(Incident target)
     {
         if (target.Records.FirstOrDefault() is not { } primary)
             return null;
@@ -112,44 +117,48 @@ public static partial class IncidentAnalysis
         var reportCode = EventCatalog.Field(primary, "P2");
         var reason = EventCatalog.Field(primary, "Reason", "FailureReason");
         var storageStatus = EventCatalog.Field(primary, "Status", "StatusCode");
+        const FindingRole failure = FindingRole.RecordedOutcome;
+        const FindingRole cause = FindingRole.PossibleCause;
         return target.Kind switch
         {
             "App crash" when IsCode(exception, "C0000005") =>
-                ("Invalid memory access", "Windows recorded exception 0xC0000005. Code in the process tried to read, write, or execute an address it could not access."),
+                ("Invalid memory access", "Windows recorded exception 0xC0000005. Code in the process tried to read, write, or execute an address it could not access.", failure),
             "App crash" when IsCode(exception, "C000027B") && target.Records.Any(record =>
                 EventCatalog.IsApplicationReport(record) &&
                 string.Equals(EventCatalog.Field(record, "EventName"), "APPCRASH", StringComparison.OrdinalIgnoreCase) &&
                 IsCode(EventCatalog.Field(record, "P7"), "80040154")) =>
                 ("A required Windows component was not registered",
-                    "The matching crash report gives error 0x80040154, class not registered. It does not identify which component activation failed."),
+                    "The matching crash report gives error 0x80040154, class not registered. It does not identify which component activation failed.", cause),
             "App crash" when IsCode(exception, "C000027B") =>
                 ("An asynchronous Windows Runtime operation failed",
-                    "Exception 0xC000027B records a failure carried from an asynchronous operation. The original error or stack in a matching report or dump would identify the operation."),
+                    "Exception 0xC000027B records a failure carried from an asynchronous operation. The original error or stack in a matching report or dump would identify the operation.", failure),
             "App crash" when GraphicsAppError(primary) == "887A0020" =>
-                ("Internal graphics driver error", "The app's crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported an internal driver error."),
+                ("Internal graphics driver error", "The app's crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported an internal driver error.", failure),
             "Store deployment failed" when IsCode(reportCode, "80073D02") =>
-                ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use."),
+                ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use.", cause),
             "Update failed" when IsCode(EventCatalog.Field(primary, "errorCode"), "80073D02") =>
-                ("App files were in use", "Windows Update reported 0x80073D02. The update could not change the app package while its files or resources were in use."),
+                ("App files were in use", "Windows Update reported 0x80073D02. The update could not change the app package while its files or resources were in use.", cause),
             "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true &&
                 target.Records.Any(record => record.ServicingEvidence is not null) =>
-                ("Required repair files were unavailable", "The matching Windows Component-Based Servicing session also reported that it could not find the repair content. The session and package details are shown when recorded."),
+                ("Required repair files were unavailable", "The matching Windows Component-Based Servicing session also reported that it could not find the repair content. The session and package details are shown when recorded.", cause),
             "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true =>
-                ("Required repair files were unavailable", "Windows servicing reported 0x800F0915 while trying to repair system components."),
+                ("Required repair files were unavailable", "Windows servicing reported 0x800F0915 while trying to repair system components.", cause),
             "Application report" when EventCatalog.IsApplicationReport(primary) &&
                 string.Equals(EventCatalog.Field(primary, "EventName"), "crashpad_log", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(EventCatalog.Field(primary, "P3")?.Split('|', 2)[0], "OnLogonLaunchError", StringComparison.OrdinalIgnoreCase) &&
                 IsCode(EventCatalog.Field(primary, "P4"), "80070002") =>
-                ("An updater could not find a file at sign-in", "The app's reporter recorded 0x80070002 during a sign-in launch. It did not name the missing file."),
+                ("An updater could not find a file at sign-in", "The app's reporter recorded 0x80070002 during a sign-in launch. It did not name the missing file.", cause),
             "Disk operation retried" when IsCode(storageStatus, "C000009D") =>
-                ("The storage device was unreachable", "The disk event reported 0xC000009D. The controller could not reach the device. A disconnected device or interrupted storage path can produce this status."),
+                ("The storage device was unreachable", "The disk event reported 0xC000009D. The controller could not reach the device. A disconnected device or interrupted storage path can produce this status.", failure),
             "Disk operation retried" when IsCode(storageStatus, "C00000B5") =>
-                ("The storage operation timed out", "The disk event reported 0xC00000B5. The request took longer than Windows allowed."),
+                ("The storage operation timed out", "The disk event reported 0xC00000B5. The request took longer than Windows allowed.", failure),
             "Wi-Fi disconnected" or "Wi-Fi connection failed" when reason is not null =>
-                ("Windows reported a Wi-Fi reason", $"The Wi-Fi log says: {reason}"),
+                ("Windows reported a Wi-Fi reason", $"The Wi-Fi log says: {reason}", failure),
             "Stop error" or "Unexpected restart" when target.Records.Any(EventCatalog.IsBugcheckReport) ||
                 TargetHasStopCode(primary) =>
-                ("Windows stopped with a system error", "A stop code or crash report explains the restart mechanism. The code and any dump are the evidence for investigating the underlying fault."),
+                ("Windows stopped with a system error", "A stop code or crash report explains the restart mechanism. The code and any dump are the evidence for investigating the underlying fault.", failure),
+            "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" =>
+                ("Graphics work did not finish in time", "Windows detected a graphics timeout. App commands, the driver, and the GPU can each contribute. The timeout alone leaves the trigger unresolved.", failure),
             _ => null
         };
     }
@@ -217,5 +226,6 @@ public static partial class IncidentAnalysis
         string.Equals(value, $"0x{hex}", StringComparison.OrdinalIgnoreCase);
 
     private sealed record Observation(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, string TargetKey,
-        IReadOnlyList<string> ContextKeys, IReadOnlyList<EventRecord>? EvidenceRecords = null);
+        IReadOnlyList<string> ContextKeys, IReadOnlyList<EventRecord>? EvidenceRecords = null,
+        FindingRole Role = FindingRole.PossibleCause, FindingSupport MaximumSupport = FindingSupport.Strong);
 }

@@ -22,7 +22,7 @@ public static partial class IncidentAnalysis
                 if (matched)
                     why += " The failure stage and final result share an adapter and connection ID.";
                 yield return new(title, matched ? CauseBasis.Corroborated : CauseBasis.Recorded, SymptomArea.Network,
-                    why, incident.Key, [], [stage]);
+                    why, incident.Key, [], [stage], FindingRole.RecordedOutcome);
             }
         }
 
@@ -30,7 +30,7 @@ public static partial class IncidentAnalysis
         {
             yield return new("The configured DNS servers did not answer the lookup", CauseBasis.Recorded, SymptomArea.Network,
                 "Windows sent a name lookup and timed out waiting for a response. The record leaves open whether the resolver or the network path to it was unavailable.",
-                incident.Key, [], [primary]);
+                incident.Key, [], [primary], FindingRole.RecordedOutcome);
         }
 
         if (EventCatalog.IsDhcpFailure(primary))
@@ -39,10 +39,10 @@ public static partial class IncidentAnalysis
             yield return association is null
                 ? new("Windows did not receive a network address", CauseBasis.Recorded, SymptomArea.Network,
                     "Windows failed to acquire an address from DHCP and reported that it would retry. This event leaves the cause of the failed address request unresolved.",
-                    incident.Key, [], [primary])
+                    incident.Key, [], [primary], FindingRole.RecordedOutcome)
                 : new("Address assignment failed after a recent Wi-Fi association", CauseBasis.Corroborated, SymptomArea.Network,
                     "The same hardware address appears in an earlier successful Wi-Fi association and the failed DHCP request. Windows reached the wireless access point before it recorded trouble acquiring an address.",
-                    incident.Key, [], [primary, association]);
+                    incident.Key, [], [primary, association], FindingRole.RecordedOutcome);
         }
 
         if (EventCatalog.IsUmdfInterruption(primary) && primary.Id == 10111 &&
@@ -63,23 +63,23 @@ public static partial class IncidentAnalysis
         {
             yield return new("The same device still had a startup problem", CauseBasis.Corroborated, null,
                 "After the driver load warning, Windows recorded that this exact device instance still had trouble starting. The later record contains the Device Manager problem code and driver status when available.",
-                incident.Key, [], [primary, outcome]);
+                incident.Key, [], [primary, outcome], FindingRole.RecordedOutcome);
         }
         else if (boot is not null && retry is not null)
         {
             yield return outcome is not null
                 ? new("The device started after a driver-framework startup delay", CauseBasis.Corroborated, null,
                     "The driver load warning appeared during boot alongside Windows' driver-framework retry. Windows later started the same device instance. This supports a temporary startup timing issue.",
-                    incident.Key, [], [boot, retry, primary, outcome])
+                    incident.Key, [], [boot, retry, primary, outcome], MaximumSupport: FindingSupport.Moderate)
                 : new("Possible driver-framework startup delay", CauseBasis.Corroborated, null,
                     "The driver load warning appeared during boot alongside Windows' driver-framework retry. The available history leaves the same device's startup outcome unresolved.",
-                    incident.Key, [], [boot, retry, primary]);
+                    incident.Key, [], [boot, retry, primary], MaximumSupport: FindingSupport.Moderate);
         }
         else if (outcome is not null)
         {
             yield return new("The same device later started", CauseBasis.Corroborated, null,
                 "After the load warning, Windows successfully started this exact device instance. The two records establish the outcome and leave the reason for the first failure unresolved.",
-                incident.Key, [], [primary, outcome]);
+                incident.Key, [], [primary, outcome], FindingRole.RecordedOutcome);
         }
     }
 }

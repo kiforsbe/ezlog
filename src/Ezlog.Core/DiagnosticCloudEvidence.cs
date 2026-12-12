@@ -100,6 +100,8 @@ public sealed partial class DiagnosticCloudEvidence
                 {
                     Finding = FindingName(finding.Title),
                     Basis = finding.Basis.ToString(),
+                    Role = finding.Role.ToString(),
+                    Support = finding.Role == FindingRole.PossibleCause ? DiagnosticAssessment.SupportFor(finding).ToString() : null,
                     Area = finding.Area?.ToString(),
                     finding.AffectedCount,
                     Evidence = References((finding.EvidenceRecords ?? []).Concat(finding.IncidentKeys.Concat(finding.ContextKeys)

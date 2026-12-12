@@ -256,6 +256,16 @@ static void CauseAnalysis()
     Expect(timing.IncidentKeys.ToHashSet().SetEquals([crash.Key, recovery.Key]),
         "Only the preceding diagnostic contributes; later events and replayed reports do not establish sequence");
     Expect(timing.AffectedCount == 1, "Count distinct selected incidents");
+    var assessment = DiagnosticAssessment.Build([selected], source, findings);
+    Expect(assessment.Symptoms[0].Title == "Photo Editor closed unexpectedly" &&
+        assessment.DiagnosticClues.Any(item => item.Title == "Windows recovered the graphics driver"),
+        "Show the selected symptom first and identify the specific earlier clue");
+    Expect(assessment.RecordedFailures.Single().Title == "Invalid memory access" &&
+        assessment.Patterns.Single().Title == "Recurring fault in render.dll",
+        "Show the crash mechanism and repeated fault separately from candidate causes");
+    Expect(assessment.Causes is [{ Support: FindingSupport.Limited }] &&
+        assessment.Causes[0].Finding == timing,
+        "A nearby event remains a limited lead even when Windows recorded the failure mechanism");
 
     var restart = IncidentBuilder.Build([
         Record("System", "Microsoft-Windows-Kernel-Power", 41, 8, At(2), ("BugcheckCode", "0"))

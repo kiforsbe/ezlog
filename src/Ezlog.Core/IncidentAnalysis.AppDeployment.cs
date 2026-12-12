@@ -28,6 +28,8 @@ public static partial class IncidentAnalysis
             _ => ("An unhandled .NET exception stopped the app",
                 $"The runtime recorded {exception}. The original Windows record includes the exception detail when available.")
         };
-        yield return new(title, CauseBasis.Recorded, SymptomArea.App, explanation, item.Key, [], [record]);
+        var role = exception is "System.IO.FileNotFoundException" or "System.IO.DirectoryNotFoundException" or
+            "System.UnauthorizedAccessException" ? FindingRole.PossibleCause : FindingRole.RecordedOutcome;
+        yield return new(title, CauseBasis.Recorded, SymptomArea.App, explanation, item.Key, [], [record], role);
     }
 }

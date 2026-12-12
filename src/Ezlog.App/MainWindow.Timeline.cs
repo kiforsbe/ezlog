@@ -298,12 +298,6 @@ public sealed partial class MainWindow
         panel.Children.Add(Text(description.Summary));
         if (description.Affected is { } affected && !headline.Contains(affected, StringComparison.OrdinalIgnoreCase))
             panel.Children.Add(Text($"Affected · {affected}"));
-        if (description.Details.Count > 0)
-        {
-            panel.Children.Add(Heading("Details Windows captured"));
-            foreach (var fact in description.Details)
-                panel.Children.Add(Text(fact));
-        }
         if (incident.Category != Categories.Markers)
         {
             var selected = new[] { incident };
@@ -311,6 +305,12 @@ public sealed partial class MainWindow
             var evidenceRange = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow.Add(TimeSpan.FromTicks(1)));
             AddDiagnosticActions(panel, selected, incidents, findings, evidenceRange);
             AddDiagnosis(panel, selected, incidents, findings);
+        }
+        if (description.Details.Count > 0)
+        {
+            panel.Children.Add(Heading("Details Windows captured"));
+            foreach (var fact in description.Details)
+                panel.Children.Add(Text(fact));
         }
         if (recurrence > 0 && incident.Category != Categories.Markers)
         {

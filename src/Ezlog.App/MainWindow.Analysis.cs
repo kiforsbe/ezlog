@@ -2,6 +2,7 @@ using Ezlog.Core;
 using Ezlog.Windows;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace Ezlog.App;
 
@@ -26,12 +27,41 @@ public sealed partial class MainWindow
         if (selected.Count == 0 || selected.All(item => item.Category == Categories.Markers))
             return;
 
+        var assessment = DiagnosticAssessment.Build(selected, snapshot, findings);
+        var evidenceKeys = findings.SelectMany(item => item.IncidentKeys).ToHashSet(StringComparer.Ordinal);
+        var evidence = snapshot.Where(item => evidenceKeys.Contains(item.Key)).ToDictionary(item => item.Key);
         var contextKeys = findings.SelectMany(item => item.ContextKeys).ToHashSet(StringComparer.Ordinal);
-        var selectedKeys = selected.Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
-        var context = snapshot.Where(item => contextKeys.Contains(item.Key) && !selectedKeys.Contains(item.Key)).ToArray();
+
         panel.Children.Add(Heading("Symptoms Windows recorded"));
-        AddSymptoms(panel, selected, "Observed", 4);
-        AddSymptoms(panel, context, "Earlier clues", 4);
+        AddSymptoms(panel, assessment.Symptoms, linked: false);
+        if (assessment.DiagnosticClues.Count > 0 || assessment.Signals.Count > 0)
+        {
+            panel.Children.Add(Heading("Related observations"));
+            AddSymptoms(panel, assessment.DiagnosticClues, linked: true);
+            AddExpandableList(panel, assessment.Signals, 3, "more diagnostic signals", (item, _) =>
+            {
+                var header = new StackPanel { Spacing = 3 };
+                header.Children.Add(Text(item.Title));
+                var latest = LocalStamp(item.Records[0].Timestamp);
+                header.Children.Add(Text(item.Records.Count > 1 ? $"{item.Records.Count:N0} records · Latest {latest}" : latest, secondary: true));
+                var details = new Expander
+                {
+                    Header = header,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                };
+                details.Expanding += (_, _) =>
+                {
+                    if (details.Content is not null)
+                        return;
+                    var records = new StackPanel { Spacing = 6 };
+                    AddExpandableList(records, item.Records, 3, "more Windows records", (record, _) => RecordDetail(record));
+                    details.Content = records;
+                };
+                return details;
+            });
+        }
+
         var captures = selected.Select(IncidentAnalysis.GraphicsEvidenceFor).OfType<GraphicsReportEvidence>()
             .DistinctBy(item => item.CaptureHint).OrderByDescending(item => item.CaptureHint).ToArray();
         if (captures.Length == 1)
@@ -40,80 +70,24 @@ public sealed partial class MainWindow
             panel.Children.Add(Text($"Found references to {captures.Length:N0} original graphics capture times.", secondary: true));
         foreach (var limitation in captures.Select(item => item.Limitation).OfType<string>().Distinct().Take(2))
             panel.Children.Add(Text(limitation, secondary: true));
-        var recordedSignals = findings.SelectMany(item => item.EvidenceRecords ?? [])
-            .DistinctBy(record => record.Key).GroupBy(IncidentAnalysis.DescribeGraphicsEvidence)
-            .OrderByDescending(group => group.Count());
-        foreach (var group in recordedSignals.Take(4))
+        AddFindings("What Windows established", assessment.RecordedFailures);
+        AddFindings("Patterns across events", assessment.Patterns);
+        if (assessment.Causes.Count > 0 || findings.Count > 0 ||
+            selected.Any(item => IncidentSeverityClassifier.Classify(item) != IncidentSeverity.Routine))
         {
-            var count = group.Count() > 1 ? $" ×{group.Count():N0}" : "";
-            panel.Children.Add(Text($"{group.Key}{count}", secondary: true));
-        }
-
-        panel.Children.Add(Heading("Possible causes"));
-        if (findings.Count == 0)
-        {
-            panel.Children.Add(Text("The available records show what happened. They don't identify a likely cause.", secondary: true));
-        }
-        else
-        {
-            panel.Children.Add(Text("Best supported first. A timing clue is a lead to investigate.", secondary: true));
-            var evidenceKeys = findings.SelectMany(item => item.IncidentKeys).ToHashSet(StringComparer.Ordinal);
-            var evidence = snapshot.Where(item => evidenceKeys.Contains(item.Key)).ToDictionary(item => item.Key);
-            Expander FindingDetails(CauseFinding finding)
+            panel.Children.Add(Heading("Possible root causes"));
+            if (assessment.Causes.Count == 0)
+                panel.Children.Add(Text("Root cause undetermined from the available evidence.", secondary: true));
+            else
             {
-                var basis = finding.Basis switch
-                {
-                    CauseBasis.Corroborated => "Corroborated by another Windows record",
-                    CauseBasis.Recorded => "Recorded by Windows",
-                    CauseBasis.Recurring => "Repeated pattern",
-                    _ => "Timing clue"
-                };
-                var support = selected.Count > 1 ? $" · supported by {finding.AffectedCount:N0} of {selected.Count:N0} events" : "";
-                var card = new StackPanel { Spacing = 6 };
-                card.Children.Add(Text(basis + support, secondary: true));
-                card.Children.Add(Text(finding.Explanation));
-                if (finding.EvidenceRecords is { Count: > 0 } historical)
-                    card.Children.Add(SupportingRecordDetails(historical));
-                var supporting = finding.IncidentKeys.Where(evidence.ContainsKey).Select(key => evidence[key])
-                    .OrderBy(item => item.Timestamp).ToArray();
-                if (supporting.Length > 1)
-                {
-                    var preferred = supporting.LastOrDefault(item => contextKeys.Contains(item.Key)) ?? supporting[^1];
-                    card.Children.Add(Action($"Open {supporting.Length:N0} supporting events in Timeline", (_, _) =>
-                        DrillTo(supporting.Select(item => item.Key), finding.Title,
-                            new DateRange(supporting[0].Timestamp, supporting[^1].Timestamp.AddTicks(1)), preferred.Key)));
-                }
-                return new Expander
-                {
-                    Header = Text(finding.Title),
-                    Content = card,
-                    IsExpanded = ReferenceEquals(finding, findings[0]),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch
-                };
-            }
-            foreach (var finding in findings.Take(5))
-                panel.Children.Add(FindingDetails(finding));
-            if (findings.Count > 5)
-            {
-                var more = new Expander
-                {
-                    Header = $"Show {findings.Count - 5:N0} more possible causes",
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch
-                };
-                more.Expanding += (_, _) =>
-                {
-                    if (more.Content is not null)
-                        return;
-                    var entries = new StackPanel { Spacing = 6 };
-                    foreach (var finding in findings.Skip(5))
-                        entries.Children.Add(FindingDetails(finding));
-                    more.Content = entries;
-                };
-                panel.Children.Add(more);
+                panel.Children.Add(Text(assessment.Causes[0].Support == FindingSupport.Strong
+                    ? "Ranked by how directly the records support each explanation."
+                    : "Root cause uncertain. These are the best leads in the available records.", secondary: true));
+                AddExpandableList(panel, assessment.Causes, 4, "more possible causes", (item, index) =>
+                    FindingDetails(item.Finding, item.Support, index + 1, expanded: index == 0));
             }
         }
+        AddFindings("Limits in the available evidence", assessment.Limits);
 
         if (displayDrivers.Count > 0 && (selected.Any(item => item.Category == Categories.Display)
                 || findings.Any(item => item.Area == SymptomArea.Display)))
@@ -130,6 +104,74 @@ public sealed partial class MainWindow
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             });
         }
+
+        void AddFindings(string title, IReadOnlyList<CauseFinding> entries)
+        {
+            if (entries.Count == 0)
+                return;
+            panel.Children.Add(Heading(title));
+            AddExpandableList(panel, entries, 3, "more findings", (item, _) => FindingDetails(item));
+        }
+
+        Expander FindingDetails(CauseFinding finding, FindingSupport? support = null, int? rank = null, bool expanded = false)
+        {
+            var header = new StackPanel { Spacing = 4 };
+            header.Children.Add(Heading(rank is { } number ? $"{number}. {finding.Title}" : finding.Title));
+            if (support is { } level)
+                header.Children.Add(SupportLabel(level));
+            if (selected.Count > 1)
+                header.Children.Add(Text($"Evidence for {finding.AffectedCount:N0} of {selected.Count:N0} selected events", secondary: true));
+
+            var basis = finding.Basis switch
+            {
+                CauseBasis.Corroborated when support == FindingSupport.Limited => "Evidence comes from a related event near the capture time.",
+                CauseBasis.Corroborated => "Additional diagnostic evidence supports the connection.",
+                CauseBasis.Recorded => "The Windows record identifies this condition directly.",
+                CauseBasis.Recurring => "The same pattern appears in multiple events.",
+                _ => "The events occurred close together in time."
+            };
+            var card = new StackPanel { Spacing = 6 };
+            card.Children.Add(Text(basis, secondary: true));
+            card.Children.Add(Text(finding.Explanation));
+            var supporting = finding.IncidentKeys.Where(evidence.ContainsKey).Select(key => evidence[key])
+                .OrderBy(item => item.Timestamp).ToArray();
+            var records = finding.EvidenceRecords is { Count: > 0 } explicitRecords
+                ? explicitRecords : supporting.SelectMany(item => item.Records.Take(3)).DistinctBy(record => record.Key).ToArray();
+            if (records.Count > 0)
+                card.Children.Add(SupportingRecordDetails(records));
+            if (supporting.Length > 1)
+            {
+                var preferred = supporting.LastOrDefault(item => contextKeys.Contains(item.Key)) ?? supporting[^1];
+                card.Children.Add(Action($"Open {supporting.Length:N0} supporting events in Timeline", (_, _) =>
+                    DrillTo(supporting.Select(item => item.Key), finding.Title,
+                        new DateRange(supporting[0].Timestamp, supporting[^1].Timestamp.AddTicks(1)), preferred.Key)));
+            }
+            return new Expander
+            {
+                Header = header,
+                Content = card,
+                IsExpanded = expanded,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+        }
+    }
+
+    private static FrameworkElement SupportLabel(FindingSupport support)
+    {
+        var label = Text($"{support} evidence");
+        var (glyph, brush) = support switch
+        {
+            FindingSupport.Strong => ("\uE73E", "SystemFillColorSuccessBrush"),
+            FindingSupport.Moderate => ("\uE946", "AccentTextFillColorPrimaryBrush"),
+            _ => ("\uE721", "SystemFillColorCautionBrush")
+        };
+        if (Application.Current.Resources.TryGetValue(brush, out var value) && value is Brush accent)
+            label.Foreground = accent;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, Foreground = label.Foreground });
+        row.Children.Add(label);
+        return row;
     }
 
     private Expander SupportingRecordDetails(IReadOnlyList<EventRecord> records)
@@ -150,7 +192,11 @@ public sealed partial class MainWindow
                 var source = new StackPanel { Spacing = 4 };
                 source.Children.Add(Text($"{group.Key.Provider} · event {group.Key.Id} · {group.Count():N0} records"));
                 foreach (var record in group.Take(2))
+                {
+                    if (record.Provider.Equals("nvlddmkm", StringComparison.OrdinalIgnoreCase))
+                        source.Children.Add(Text(IncidentAnalysis.DescribeGraphicsEvidence(record), secondary: true));
                     source.Children.Add(RecordDetail(record));
+                }
                 if (group.Count() > 2)
                     source.Children.Add(Text("Showing the first two records from this source.", secondary: true));
                 groups.Children.Add(source);
@@ -160,20 +206,52 @@ public sealed partial class MainWindow
         return details;
     }
 
-    private static void AddSymptoms(StackPanel panel, IReadOnlyList<Incident> events, string label, int limit)
+    private void AddSymptoms(StackPanel panel, IReadOnlyList<DiagnosticSymptom> symptoms, bool linked)
     {
-        if (events.Count == 0)
+        AddExpandableList(panel, symptoms, 3, "more observations", (symptom, _) =>
+        {
+            var latest = symptom.Latest;
+            var description = IncidentDescription.Create(latest);
+            var when = symptom.Events.Count > 1
+                ? $"{symptom.Events.Count:N0} events · Latest {LocalStamp(latest.Timestamp)}"
+                : LocalStamp(latest.Timestamp);
+            if (linked)
+            {
+                return EventAction(latest, when, (_, _) =>
+                    DrillTo(symptom.Events.Select(item => item.Key), symptom.Title, select: latest.Key));
+            }
+
+            var text = new StackPanel { Spacing = 3 };
+            text.Children.Add(Text(symptom.Title));
+            text.Children.Add(Text(description.Preview, secondary: true));
+            text.Children.Add(Text(when, secondary: true));
+            return WithEventIcon(text, latest.Category, latest.Kind, IncidentSeverityClassifier.Classify(latest));
+        });
+    }
+
+    private static void AddExpandableList<T>(StackPanel panel, IReadOnlyList<T> entries, int limit, string remainder,
+        Func<T, int, FrameworkElement> create)
+    {
+        for (var index = 0; index < Math.Min(entries.Count, limit); index++)
+            panel.Children.Add(create(entries[index], index));
+        if (entries.Count <= limit)
             return;
 
-        var items = events.GroupBy(item => item.Kind)
-            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-        foreach (var group in items.Take(limit))
+        var more = new Expander
         {
-            var text = group.Count() > 1 ? $"{group.Key} ×{group.Count():N0}" : group.Key;
-            panel.Children.Add(Text($"{label} · {text}", secondary: true));
-        }
-        if (items.Length > limit)
-            panel.Children.Add(Text($"{items.Length - limit:N0} more symptom types", secondary: true));
+            Header = $"Show {entries.Count - limit:N0} {remainder}",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        more.Expanding += (_, _) =>
+        {
+            if (more.Content is not null)
+                return;
+            var rows = new StackPanel { Spacing = 6 };
+            for (var index = limit; index < entries.Count; index++)
+                rows.Children.Add(create(entries[index], index));
+            more.Content = rows;
+        };
+        panel.Children.Add(more);
     }
 }

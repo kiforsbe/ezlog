@@ -38,6 +38,11 @@ internal static class GraphicsDiagnosisChecks
             findings[0].EvidenceRecords?.Single().Key != error.Key ||
             findings.Any(item => item.Title.Contains("resume", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Rank the recorded NVIDIA error first and ignore events near the repost.");
+        var assessment = DiagnosticAssessment.Build([target], incidents, findings);
+        if (assessment.Causes is not [{ Support: FindingSupport.Moderate }] ||
+            assessment.Signals.Single().Records.Single().Key != error.Key ||
+            assessment.RecordedFailures.Single().Title != "Graphics work did not finish in time")
+            throw new InvalidOperationException("A graphics timeout is recorded, while a matched driver error supports a lead without identifying the failing component.");
 
         var unknown = report with
         {
@@ -51,7 +56,7 @@ internal static class GraphicsDiagnosisChecks
         var boot = new EventRecord("System", "Microsoft-Windows-Kernel-General", 12, 0, 4, capture.AddSeconds(1),
             new Dictionary<string, string>());
         var ambiguous = IncidentBuilder.Build([report with { GraphicsEvidence = new(capture, [error, boot], null) }]).Single();
-        if (IncidentAnalysis.Analyze([ambiguous], [ambiguous], range).Count != 0)
+        if (IncidentAnalysis.Analyze([ambiguous], [ambiguous], range).Any(item => item.Role == FindingRole.PossibleCause))
             throw new InvalidOperationException("A boot in the capture minute makes historical associations ambiguous.");
 
         var app = new EventRecord("Application", "Application Error", 1000, 0, 5, capture.AddSeconds(-1),

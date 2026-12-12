@@ -170,7 +170,7 @@ public sealed partial class MainWindow
         AddSection("What Windows observed", result.Observed);
         if (result.SeriesPattern is { Length: > 0 } pattern)
             AddSection("Pattern across occurrences", pattern);
-        panel.Children.Add(Heading("Possible causes"));
+        panel.Children.Add(Heading("Possible causes ranked by the model"));
         if (result.InsufficientEvidence)
             panel.Children.Add(Text("The shared evidence is insufficient to rank possible causes."));
         for (var index = 0; index < result.RankedCauses.Count; index++)

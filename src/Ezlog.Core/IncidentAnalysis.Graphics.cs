@@ -44,22 +44,26 @@ public static partial class IncidentAnalysis
         if (evidence.Dump?.Image is { } image &&
             image.ToLowerInvariant() is not ("dxgkrnl.sys" or "dxgmms2.sys" or "ntoskrnl.exe" or "watchdog.sys" or "unknown_image"))
             yield return new($"Possible fault involving {image}", CauseBasis.Corroborated, SymptomArea.Display,
-                "The local debugger named this image in the matching graphics dump. It identifies where the failure surfaced.", item.Key, []);
+                "The local debugger named this image in the matching graphics dump. It identifies where the failure surfaced.", item.Key, [],
+                MaximumSupport: FindingSupport.Moderate);
 
         var nvidia = nearby.Where(record => NvidiaSignal(record) is not null).ToArray();
         if (nvidia.Length > 0)
             yield return new("Possible failure in the NVIDIA graphics path", CauseBasis.Corroborated, SymptomArea.Display,
-                "The NVIDIA driver logged graphics errors around the original capture. A graphics command may have failed in the app, driver, or GPU. The records show where the failure surfaced.", item.Key, [], nvidia);
+                "The NVIDIA driver logged graphics errors around the original capture. A graphics command may have failed in the app, driver, or GPU. The records show where the failure surfaced.", item.Key, [], nvidia,
+                MaximumSupport: FindingSupport.Moderate);
 
         var recovery = nearby.Where(record => EventCatalog.Interpret(record).Kind == "Graphics driver recovery").ToArray();
         if (recovery.Length > 0 && item.Kind == "Graphics diagnostic")
             yield return new("Possible display-driver timeout and reset", CauseBasis.Corroborated, SymptomArea.Display,
-                "The System log separately recorded a graphics-driver recovery near this diagnostic capture. A graphics timeout may explain the incident.", item.Key, [], recovery);
+                "The System log separately recorded a graphics-driver recovery near this diagnostic capture. A graphics timeout may explain the incident.", item.Key, [], recovery,
+                MaximumSupport: FindingSupport.Moderate);
 
         var driverError = nearby.Where(record => GraphicsAppError(record) == "887A0020").ToArray();
         if (driverError.Length > 0)
             yield return new("Possible internal graphics driver error", CauseBasis.Corroborated, SymptomArea.Display,
-                "A nearby application crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported that the driver hit an internal error. The timing connects it to this capture as a lead.", item.Key, [], driverError);
+                "A nearby application crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported that the driver hit an internal error. The timing connects it to this capture as a lead.", item.Key, [], driverError,
+                MaximumSupport: FindingSupport.Limited);
 
         var commands = nearby.Where(record => GraphicsAppError(record) is "887A0006" or "887A0007").ToArray();
         if (commands.Length > 0)

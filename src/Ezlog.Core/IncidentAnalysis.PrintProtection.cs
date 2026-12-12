@@ -17,11 +17,11 @@ public static partial class IncidentAnalysis
                 if (EventCatalog.PrintProcessorError(record) is > 0 and { } code)
                     yield return new("The print processor reported an error", basis, null,
                         $"The spooler recorded Win32 error {code} {scope}from the print processor.", item.Key, [],
-                        matchingEvidence ? [record] : []);
+                        matchingEvidence ? [record] : [], FindingRole.RecordedOutcome);
                 if (record.Id == 824)
                     yield return new("The print filter pipeline stopped", basis, null,
                         $"Windows terminated the print filter pipeline {scope}after a fatal error.", item.Key, [],
-                        matchingEvidence ? [record] : []);
+                        matchingEvidence ? [record] : [], FindingRole.RecordedOutcome);
             }
             yield break;
         }
@@ -41,7 +41,7 @@ public static partial class IncidentAnalysis
             var outcome = EventCatalog.DefenderOutcome(primary);
             if (outcome.Kind is "Protection action taken" or "Protection action failed")
                 yield return new(outcome.Title, CauseBasis.Recorded, null, outcome.Explanation, item.Key, [],
-                    history);
+                    history, FindingRole.RecordedOutcome);
 
             foreach (var previous in history.Where(record => record.Id == 1117))
             {
@@ -49,7 +49,7 @@ public static partial class IncidentAnalysis
                 if (previousOutcome.Kind == "Protection action taken" && previousOutcome.Title != outcome.Title)
                     yield return new(previousOutcome.Title, CauseBasis.Recorded, null,
                         "An earlier action record has the same Defender detection ID. " + previousOutcome.Explanation,
-                        item.Key, [], [previous]);
+                        item.Key, [], [previous], FindingRole.RecordedOutcome);
             }
         }
     }

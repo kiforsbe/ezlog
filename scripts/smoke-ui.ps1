@@ -65,7 +65,9 @@ function Select-Control($element) {
 }
 
 function Set-EventFilter([string] $filter, [string[]] $choices = @(), [switch] $All) {
-    Select-Control (Wait-For "the $filter filter" { Find-Control $filter })
+    $picker = Wait-For "the $filter filter" { Find-Control $filter }
+    $picker.SetFocus()
+    $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     $action = if ($All) { 'Select all' } else { 'Clear all' }
     Select-Control (Wait-For "$action in $filter" { Find-Control $action })
     foreach ($choice in $choices) {
@@ -81,6 +83,7 @@ function Set-EventFilter([string] $filter, [string[]] $choices = @(), [switch] $
         $check.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     }
     Select-Control (Wait-For "Done in $filter" { Find-Control 'Done' })
+    $null = Wait-For "the $filter flyout to close" { if (!(Find-Control 'Done')) { $true } }
 }
 
 function Test-DiagnosticArchive([string] $expectedKind, [int] $expectedCount, [string] $channel, [int] $expectedId) {
@@ -265,11 +268,17 @@ try {
         Find-Control 'Exception code: 0xC0000005' -Regex
     }
     $null = Wait-For 'automatically detected symptoms in Timeline' { Find-Control 'Symptoms Windows recorded' }
-    $null = Wait-For 'the most-supported cause in Timeline' { Find-Control 'Invalid memory access' }
+    $null = Wait-For 'the recorded failure section in Timeline' { Find-Control 'What Windows established' }
+    $null = Wait-For 'the crash mechanism in Timeline' { Find-Control 'Invalid memory access' }
     Select-Control (Wait-For 'Statistics navigation on return' { Find-Control 'Statistics' })
     $null = Wait-For 'the retained synthesis selection' { Find-Control '^7 (events|crashes) across ' -Regex }
     $null = Wait-For 'the recorded crash mechanism in Statistics' { Find-Control 'Invalid memory access' }
     $null = Wait-For 'the recurring fault in Statistics' { Find-Control 'Recurring fault in render.dll' }
+    $null = Wait-For 'evidence strength in the ranked causes' { Find-Control 'Limited evidence' }
+    $null = Wait-For 'the cause section in Statistics' { Find-Control 'Possible root causes' }
+    $null = Wait-For 'explicit uncertainty for timing-only evidence' {
+        Find-Control 'Root cause uncertain. These are the best leads in the available records.'
+    }
 
     Select-Control (Wait-For 'storage statistics' { Find-Control '^Storage activity, 3 events' -Regex })
     $burst = Wait-For 'the three matching events grouped in Statistics' { Find-Control '3 events in 1 short burst' }
