@@ -5,7 +5,7 @@ body:
     id: version
     attributes:
       label: ezlog version or commit and Windows build
-      placeholder: 0.1.0 on Windows 11 build 26100
+      placeholder: 0.1.1 on Windows 11 build 26100
     validations:
       required: true
   - type: textarea

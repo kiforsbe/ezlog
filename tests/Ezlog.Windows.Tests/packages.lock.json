@@ -8,7 +8,7 @@
       "ezlog.windows": {
         "type": "Project",
         "dependencies": {
-          "Ezlog.Core": "[0.1.0, )",
+          "Ezlog.Core": "[0.1.1, )",
           "System.Diagnostics.EventLog": "[11.0.1, )"
         }
       },

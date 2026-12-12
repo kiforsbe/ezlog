@@ -1,8 +1,10 @@
 # Changelog
 
-All notable changes to ezlog are documented here. The current project version is **0.1.0**. Record future changes under **Unreleased**.
+All notable changes to ezlog are documented here. The current project version is **0.1.1**. Record future changes under **Unreleased**.
 
 ## [Unreleased]
+
+## [0.1.1] — 2026-12-12
 
 ### Fixed
 
