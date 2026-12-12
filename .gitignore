@@ -7,3 +7,9 @@ artifacts/
 *.binlog
 *.evtx
 .vscode/ezlog-debug.env
+
+# Local installer inputs and diagnostics
+*.pfx
+*.p12
+*.dmp
+*.etl

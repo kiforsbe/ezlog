@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "identityNamespace": "333fca05-b8b2-482b-a443-ce0bd0c6559a",
+  "product": {
+    "id": "ezlog",
+    "name": "ezlog",
+    "manufacturer": "ezlog"
+  },
+  "installation": {
+    "scope": "choice",
+    "defaultScope": "user",
+    "restartManager": "disabled",
+    "directoryName": "ezlog",
+    "menuDirectoryName": "ezlog",
+    "minimumWindowsBuild": 26100
+  },
+  "application": {
+    "executable": "Ezlog.App.exe",
+    "icon": "Assets/Ezlog.ico"
+  },
+  "shortcuts": [
+    { "name": "ezlog", "location": "startMenu" }
+  ],
+  "payload": {
+    "requiredFiles": [
+      "Ezlog.App.exe",
+      "Ezlog.App.dll",
+      "Ezlog.App.pri",
+      "Ezlog.Core.dll",
+      "Ezlog.Windows.dll",
+      "coreclr.dll",
+      "Microsoft.UI.Xaml.dll",
+      "Microsoft.Windows.SDK.NET.dll",
+      "Assets/Ezlog.ico",
+      "ezlog-LICENSE.txt",
+      "ezlog-THIRD-PARTY-NOTICES.md"
+    ],
+    "allowedExtensions": [".dll", ".exe", ".winmd", ".pri", ".xbf", ".mui", ".png", ".ico", ".txt", ".md", ".html", ".rtf"],
+    "allowedFiles": ["Ezlog.App.deps.json", "Ezlog.App.runtimeconfig.json"]
+  },
+  "ui": {
+    "layout": "compactHeader",
+    "logo": "Assets/Ezlog.ico",
+    "allowDirectoryChange": false,
+    "showBrowseButton": false,
+    "completion": {
+      "showDetails": false,
+      "launchApplication": true,
+      "launchApplicationChecked": true
+    }
+  }
+}

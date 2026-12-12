@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out source and packaging tools
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          git init .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $credential = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CHECKOUT_TOKEN"))
+          Write-Host "::add-mask::$credential"
+          git -c "http.extraHeader=Authorization: Basic $credential" fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git submodule update --init --recursive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Select .NET SDK
+        run: ./scripts/setup-ci-sdk.ps1
+
+      - name: Build and verify
+        run: ./scripts/verify.ps1
+
+      - name: Build and inspect the unsigned installer
+        run: |
+          $result = ./scripts/package.ps1
+          $manifest = Get-Content -LiteralPath $result.Manifest -Raw | ConvertFrom-Json
+          if ($manifest.Signed -or $manifest.SHA256 -ne (Get-FileHash -LiteralPath $result.Artifact).Hash) {
+            throw 'Unexpected installer signature or checksum.'
+          }

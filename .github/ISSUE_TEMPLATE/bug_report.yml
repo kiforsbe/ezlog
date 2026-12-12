@@ -1,0 +1,17 @@
+name: Bug report
+description: Report a problem with ezlog
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ezlog version or commit and Windows build
+      placeholder: 0.1.0 on Windows 11 build 26100
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the page, the smallest steps to reproduce it, and any relevant error text. Remove private details. Please use demo screenshots or synthetic events instead of raw logs, diagnostic ZIPs, dumps or credentials.
+    validations:
+      required: true
