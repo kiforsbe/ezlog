@@ -9,7 +9,11 @@
     </Window.SystemBackdrop>
     <Grid x:Name="WindowRoot" RowDefinitions="Auto,*">
         <TitleBar x:Name="AppTitleBar" Title="ezlog"
-            IsBackButtonVisible="True" IsBackButtonEnabled="False" BackRequested="AppTitleBar_BackRequested" />
+            IsBackButtonVisible="True" IsBackButtonEnabled="False" BackRequested="AppTitleBar_BackRequested">
+            <TitleBar.IconSource>
+                <BitmapIconSource UriSource="ms-appx:///Assets/Ezlog-32.png" ShowAsMonochrome="False" />
+            </TitleBar.IconSource>
+        </TitleBar>
         <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Top" IsTitleBarAutoPaddingEnabled="False"
             IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
             SelectionChanged="Navigation_SelectionChanged">

@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Ezlog.ico"));
         AppWindow.Resize(new global::Windows.Graphics.SizeInt32(1240, 810));
         TimelineList.ItemsSource = timelineRows;
         StatisticsList.ItemsSource = statisticRows;

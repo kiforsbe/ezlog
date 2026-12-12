@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Assets/Ezlog.ico</ApplicationIcon>
     <TargetFramework>$(EzlogWindowsTargetFramework)</TargetFramework>
     <SupportedOSPlatformVersion>10.0.26100.0</SupportedOSPlatformVersion>
     <PlatformTarget>x64</PlatformTarget>
@@ -12,6 +13,7 @@
     <EnableMsixTooling>false</EnableMsixTooling>
   </PropertyGroup>
   <ItemGroup>
+    <Content Update="Assets/Ezlog.ico;Assets/Ezlog-32.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="10.0.16" />
     <ProjectReference Include="../Ezlog.Core/Ezlog.Core.csproj" />
     <ProjectReference Include="../Ezlog.Windows/Ezlog.Windows.csproj" />
