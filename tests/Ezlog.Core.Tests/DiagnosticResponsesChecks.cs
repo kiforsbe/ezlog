@@ -15,6 +15,7 @@ internal static class DiagnosticResponsesChecks
     private static async Task RunAsync()
     {
         const string model = "gpt-fixture";
+        await TraceOriginalsAsync(model);
         var catalogHandler = new Reply(async (request, token) =>
         {
             await Task.Yield();
@@ -159,6 +160,44 @@ internal static class DiagnosticResponsesChecks
             using var http = new HttpClient(handler);
             await RejectCore(() => Analyze(new DiagnosticResponsesClient(http)), expected);
             Check(handler.Count == 1, "service failure must never retry on another credential or connection");
+        }
+    }
+
+    private static async Task TraceOriginalsAsync(string model)
+    {
+        var start = new DateTimeOffset(2026, 12, 9, 15, 0, 0, TimeSpan.Zero);
+        var incidents = Enumerable.Range(1, 60).Select(index =>
+        {
+            var time = start.AddMinutes(index * 10);
+            var record = new EventRecord("Application", "Application Error", 1000, 0, index, time,
+                new Dictionary<string, string> { ["ExceptionCode"] = "c0000005" }, "Original Windows message", "<Event />");
+            return new Incident(record.Key, time, Categories.Apps, "App crash", "App closed", "editor", "Editor", "Fixture", [record]);
+        }).ToArray();
+        var range = new DateRange(start, start.AddDays(1));
+        foreach (var selection in new[] { incidents.Take(1).ToArray(), incidents })
+        {
+            var bundle = DiagnosticBundle.Create(selection, incidents, [], range, range, [], [], null, start.AddDays(1));
+            var shared = DiagnosticCloudEvidence.Create(bundle);
+            var first = bundle.Records[0];
+            var output = Report(first.Reference).Replace("A concrete check", $"Review {first.Reference}", StringComparison.Ordinal)
+                .Replace("The supporting event describes the timeout.", $"See {first.Reference}", StringComparison.Ordinal);
+            using var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(output)))));
+            var response = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token,
+                model, shared.Json, shared.References);
+            var citations = new DiagnosticCitations(bundle, shared.References);
+            var causeRecords = citations.ForCause(response.RankedCauses.Single()).ToArray();
+            var checkRecords = citations.ForText(response.NextChecks.Single()).ToArray();
+            Check(causeRecords.Length == 1 && checkRecords.Length == 1 &&
+                ReferenceEquals(causeRecords[0].Record, selection[0].Records[0]) &&
+                ReferenceEquals(checkRecords[0].Record, selection[0].Records[0]),
+                "the result links each citation to the exact original Windows record without duplicates within the section");
+
+            if (selection.Length > 1)
+            {
+                var omitted = bundle.Records.First(item => !shared.References.Contains(item.Reference));
+                Check(!citations.ForText($"Review {omitted.Reference}").Any(),
+                    "a local record excluded from the series payload cannot appear in the model's citation links");
+            }
         }
     }
 

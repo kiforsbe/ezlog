@@ -485,7 +485,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
     {
         var result = value.GetString();
         if (result is null || (!allowEmpty && string.IsNullOrWhiteSpace(result)) || result.Length > limit ||
-            EvidenceReference().Matches(result).Any(match => !evidence.Contains(match.Value)))
+            DiagnosticCitations.ReferencesIn(result).Any(reference => !evidence.Contains(reference)))
             throw InvalidResult();
         return result.Trim();
     }
@@ -512,6 +512,4 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
     [GeneratedRegex(@"^gpt-(?:[5-9]|[1-9][0-9]+)(?:[.\-]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex NewGptModelName();
 
-    [GeneratedRegex(@"\bE-[A-F0-9]{24}\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex EvidenceReference();
 }
