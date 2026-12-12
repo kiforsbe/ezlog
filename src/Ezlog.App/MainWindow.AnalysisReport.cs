@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
 using Windows.ApplicationModel.DataTransfer;
 using Microsoft.Windows.Storage.Pickers;
 
@@ -12,6 +13,9 @@ public sealed partial class MainWindow
     private AnalysisReport? renderedAnalysisReport;
     private AnalysisReportPrinter? analysisReportPrinter;
     private bool savingAnalysisReport;
+    private bool showingOriginalReportRecord;
+    private bool reportHtmlReady;
+    private Task? analysisWebViewInitialization;
 
     private void OpenAnalysisReport(AnalysisReport report) =>
         NavigateTo(DashboardPage.Analysis, () =>
@@ -20,124 +24,106 @@ public sealed partial class MainWindow
             AnalysisNavigation.Visibility = Visibility.Visible;
         });
 
-    private void ShowAnalysisReport()
+    private async void ShowAnalysisReport()
     {
         if (analysisReport is not { } report || ReferenceEquals(renderedAnalysisReport, report))
             return;
 
         renderedAnalysisReport = report;
-        AnalysisContent.Children.Clear();
-        var overview = new StackPanel { Spacing = 6 };
-        overview.Children.Add(Heading(report.Subject, title: true));
-        overview.Children.Add(ReportText(report.Scope, secondary: true));
-        var overviewCard = new Border { Child = overview, Style = (Style)Workspace.Resources["AnalysisSummaryCardStyle"] };
-        AnalysisContent.Children.Add(overviewCard);
+        reportHtmlReady = false;
+        PrintAnalysisButton.IsEnabled = false;
+        AnalysisBrowser.Visibility = Visibility.Collapsed;
+        AnalysisFallback.Visibility = Visibility.Visible;
+        AnalysisFallbackText.Text = "Opening diagnostic report...";
 
-        var evidenceRows = new StackPanel { Spacing = 6 };
-        var evidence = new Expander
+        try
         {
-            Header = $"Windows evidence ({report.Evidence.Count})",
-            Content = evidenceRows,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch
-        };
-        var records = new List<Expander>();
-        evidence.Expanding += (_, _) =>
-        {
-            if (records.Count > 0)
+            analysisWebViewInitialization ??= InitializeReportBrowserAsync();
+            await analysisWebViewInitialization;
+            if (lifetime.IsCancellationRequested || !ReferenceEquals(renderedAnalysisReport, report))
                 return;
-            foreach (var item in report.Evidence)
-            {
-                var number = records.Count + 1;
-                var row = new Expander
-                {
-                    Header = Text($"[{number}] {AnalysisSection.EvidenceLabel(item)}"),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch
-                };
-                row.Expanding += (_, _) =>
-                {
-                    if (row.Content is not null)
-                        return;
-                    var original = new StackPanel { Spacing = 6 };
-                    original.Children.Add(ReportText(item.Reference, secondary: true));
-                    original.Children.Add(BuildRecordContent(item.Record));
-                    row.Content = original;
-                };
-                records.Add(row);
-                evidenceRows.Children.Add(row);
-            }
-        };
-
-        foreach (var section in report.Sections)
-        {
-            var group = new StackPanel { Spacing = 8 };
-            group.Children.Add(ReportText(section.Text));
-            if (section.References.Count > 0)
-            {
-                var supporting = new HyperlinkButton
-                {
-                    Content = Text($"Supporting records ({section.References.Count})"),
-                    Padding = new Thickness(0, 4, 0, 4)
-                };
-                supporting.Click += (_, _) =>
-                {
-                    evidence.IsExpanded = true;
-                    if (records.Count == 0)
-                        return;
-                    var first = records[section.References[0] - 1];
-                    first.IsExpanded = true;
-                    AnalysisPage.UpdateLayout();
-                    first.Focus(FocusState.Programmatic);
-                    first.StartBringIntoView();
-                };
-                group.Children.Add(supporting);
-            }
-            foreach (var citation in section.Sources)
-            {
-                var source = citation.Source;
-                var link = new HyperlinkButton
-                {
-                    Content = Text($"{citation.Marker} {source.Title} \u00B7 {source.Url.Host}"),
-                    NavigateUri = source.Url,
-                    Padding = new Thickness(0, 4, 0, 4)
-                };
-                ToolTipService.SetToolTip(link, source.Url.AbsoluteUri);
-                group.Children.Add(link);
-            }
-
-            if (section.Details)
-                AnalysisContent.Children.Add(new Expander
-                {
-                    Header = Text(section.Heading),
-                    Content = group,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch
-                });
-            else
-            {
-                group.Children.Insert(0, Heading(section.Heading));
-                group.Margin = new Thickness(0, 6, 0, 6);
-                AnalysisContent.Children.Add(group);
-            }
+            AnalysisBrowser.CoreWebView2.NavigateToString(report.ToHtml(embedded: true));
         }
-
-        if (report.Evidence.Count > 0)
-            AnalysisContent.Children.Add(evidence);
-        AnalysisContent.Children.Add(ReportText(report.Summary, secondary: true));
-        AnalysisPage.ChangeView(null, 0, null, disableAnimation: true);
+        catch (Exception error) when (error is COMException or InvalidOperationException or IOException)
+        {
+            if (lifetime.IsCancellationRequested || !ReferenceEquals(renderedAnalysisReport, report))
+                return;
+            analysisWebViewInitialization = null;
+            ShowReportFallback(report);
+        }
     }
 
-    private static TextBlock ReportText(string value, bool secondary = false)
+    private async Task InitializeReportBrowserAsync()
     {
-        var text = Text(value, secondary);
-        text.IsTextSelectionEnabled = true;
-        if (!secondary)
+        await AnalysisBrowser.EnsureCoreWebView2Async();
+        var browser = AnalysisBrowser.CoreWebView2;
+        browser.Settings.IsScriptEnabled = false;
+        browser.Settings.IsWebMessageEnabled = false;
+        browser.Settings.AreHostObjectsAllowed = false;
+        browser.Settings.AreDevToolsEnabled = false;
+        browser.NewWindowRequested += (_, args) => args.Handled = true;
+        browser.NavigationStarting += ReportNavigationStarting;
+        browser.NavigationCompleted += (_, args) =>
         {
-            text.FontSize = 15;
-            text.LineHeight = 23;
+            if (lifetime.IsCancellationRequested || renderedAnalysisReport is not { } report ||
+                args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)
+                return;
+            if (!args.IsSuccess)
+            {
+                ShowReportFallback(report);
+                return;
+            }
+            reportHtmlReady = true;
+            AnalysisFallback.Visibility = Visibility.Collapsed;
+            AnalysisBrowser.Visibility = Visibility.Visible;
+            PrintAnalysisButton.IsEnabled = true;
+        };
+    }
+
+    private async void ReportNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (args.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase) ||
+            args.Uri.StartsWith("about:blank#evidence-", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        args.Cancel = true;
+        if (!args.IsUserInitiated || !reportHtmlReady || renderedAnalysisReport is not { } report)
+            return;
+
+        if (args.Uri.StartsWith(AnalysisReport.RecordEndpoint, StringComparison.Ordinal) &&
+            int.TryParse(args.Uri.AsSpan(AnalysisReport.RecordEndpoint.Length), out var number) &&
+            number > 0 && number <= report.Evidence.Count)
+        {
+            if (showingOriginalReportRecord)
+                return;
+
+            showingOriginalReportRecord = true;
+            try
+            {
+                var item = report.Evidence[number - 1];
+                var scroll = new ScrollViewer { Content = BuildRecordContent(item.Record), MaxHeight = 480 };
+                await Dialog(AnalysisSection.EvidenceLabel(item), scroll).ShowAsync();
+            }
+            finally
+            {
+                showingOriginalReportRecord = false;
+            }
+            return;
         }
-        return text;
+
+        var source = report.Sections.SelectMany(section => section.Sources).Select(citation => citation.Source)
+            .FirstOrDefault(candidate => candidate.Url.AbsoluteUri.Equals(args.Uri, StringComparison.Ordinal));
+        if (source is not null)
+            await global::Windows.System.Launcher.LaunchUriAsync(source.Url);
+    }
+
+    private void ShowReportFallback(AnalysisReport report)
+    {
+        reportHtmlReady = false;
+        AnalysisBrowser.Visibility = Visibility.Collapsed;
+        AnalysisFallback.Visibility = Visibility.Visible;
+        AnalysisFallbackText.Text = report.ToPlainText();
+        PrintAnalysisButton.IsEnabled = true;
     }
 
     private async void CopyAnalysisReport_Click(object sender, RoutedEventArgs args)
@@ -193,6 +179,11 @@ public sealed partial class MainWindow
 
         try
         {
+            if (reportHtmlReady)
+            {
+                AnalysisBrowser.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+                return;
+            }
             analysisReportPrinter ??= new(WinRT.Interop.WindowNative.GetWindowHandle(this), AnalysisPrintCanvas, ReportPrintFailed);
             await analysisReportPrinter.ShowAsync(report);
         }

@@ -27,13 +27,6 @@
             <Grid x:Name="Workspace" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 Loaded="Workspace_Loaded" SizeChanged="Workspace_SizeChanged">
                 <Grid.Resources>
-                    <Style x:Key="AnalysisSummaryCardStyle" TargetType="Border">
-                        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-                        <Setter Property="BorderThickness" Value="1" />
-                        <Setter Property="CornerRadius" Value="8" />
-                        <Setter Property="Padding" Value="18,14" />
-                    </Style>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                         <Setter Property="Padding" Value="0" />
@@ -75,7 +68,7 @@
                                     <TextBlock Text="Export" />
                                 </StackPanel>
                             </Button>
-                            <Button Click="PrintAnalysisReport_Click" AutomationProperties.Name="Print"
+                            <Button x:Name="PrintAnalysisButton" Click="PrintAnalysisReport_Click" AutomationProperties.Name="Print"
                                 ToolTipService.ToolTip="Print or choose Microsoft Print to PDF">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE749;" FontSize="16" />
@@ -264,10 +257,15 @@
                         <StackPanel x:Name="SettingsContent" Spacing="12" />
                     </Grid>
                 </ScrollViewer>
-                <ScrollViewer x:Name="AnalysisPage" Grid.Row="1" Visibility="Collapsed" Padding="24,0,24,24"
-                    AutomationProperties.Name="Diagnostic analysis report">
-                    <StackPanel x:Name="AnalysisContent" MaxWidth="820" Spacing="16" />
-                </ScrollViewer>
+                <Grid x:Name="AnalysisPage" Grid.Row="1" Visibility="Collapsed" Margin="24,0,24,16">
+                    <WebView2 x:Name="AnalysisBrowser" Visibility="Collapsed"
+                        AutomationProperties.Name="Diagnostic analysis report" />
+                    <ScrollViewer x:Name="AnalysisFallback">
+                        <TextBlock x:Name="AnalysisFallbackText" MaxWidth="820" Padding="8,16"
+                            FontSize="15" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                            AutomationProperties.LiveSetting="Polite" />
+                    </ScrollViewer>
+                </Grid>
                 <Grid x:Name="DashboardStatus" Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid.ColumnDefinitions>

@@ -15,11 +15,12 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
     {
         var citations = new DiagnosticCitations(bundle, sharedReferences);
         var sections = new List<AnalysisSection>();
-        foreach (var (heading, text) in ReadNarrative(result.ReportMarkdown))
+        foreach (var (level, heading, text) in ReadNarrative(result.ReportMarkdown))
         {
             var content = $"{heading}\n{text}";
             sections.Add(new(heading, text, citations.ForText(content).ToArray())
             {
+                HeadingLevel = level,
                 Sources = result.Citations.Where(item => content.Contains(item.Marker, StringComparison.Ordinal)).ToArray()
             });
         }
@@ -66,29 +67,32 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
         }
     }
 
-    private static IEnumerable<(string Heading, string Text)> ReadNarrative(string markdown)
+    private static IEnumerable<(int Level, string Heading, string Text)> ReadNarrative(string markdown)
     {
         using var reader = new StringReader(markdown);
         var heading = "Diagnosis";
+        var level = 2;
         var body = new StringBuilder();
         while (reader.ReadLine() is { } line)
         {
             line = line.TrimEnd();
             var label = line.TrimStart('#');
-            if (label.Length < line.Length && label.StartsWith(' ') && !string.IsNullOrWhiteSpace(label))
+            var markers = line.Length - label.Length;
+            if (markers is >= 1 and <= 6 && label.StartsWith(' ') && !string.IsNullOrWhiteSpace(label))
             {
                 if (body.Length > 0)
-                    yield return (heading, body.ToString().Trim());
-                heading = label.Trim();
+                    yield return (level, heading, body.ToString().Trim());
+                heading = label.Trim().TrimEnd('#').TrimEnd();
+                level = Math.Clamp(markers, 2, 6);
                 body.Clear();
                 continue;
             }
 
             if (line.Length > 0 || body.Length > 0)
-                body.AppendLine(line.StartsWith("- ", StringComparison.Ordinal) ? $"\u2022 {line[2..]}" : line);
+                body.AppendLine(line);
         }
         if (body.Length > 0 || heading != "Diagnosis")
-            yield return (heading, body.ToString().Trim());
+            yield return (level, heading, body.ToString().Trim());
     }
 
     private static string CleanText(string value) =>
@@ -104,7 +108,7 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
         var text = new StringBuilder().AppendLine(Title).AppendLine(Subject).AppendLine(Scope).AppendLine(Summary);
         foreach (var section in Sections)
         {
-            text.AppendLine().AppendLine(section.Heading).AppendLine(section.Text);
+            text.AppendLine().AppendLine(ReportMarkdown.Plain(section.Heading)).AppendLine(ReportMarkdown.Plain(section.Text));
             if (section.References.Count > 0)
                 text.AppendLine(SupportingRecords(section));
             foreach (var source in section.Sources)
@@ -126,44 +130,70 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
     internal static string EvidenceLine(DiagnosticRecord item) =>
         $"{AnalysisSection.EvidenceLabel(item)} \u2014 {item.Reference}";
 
-    internal string ToHtml()
+    internal string ToHtml(bool embedded = false)
     {
         var html = new StringBuilder("""
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <title>ezlog - Diagnostic analysis</title>
             <style>
-            body { max-width: 52rem; margin: 2rem auto; padding: 0 1.25rem; font: 1rem/1.55 system-ui, sans-serif; color: #17212b; }
-            h1, h2 { line-height: 1.3; } h2 { margin: 1.6em 0 .45em; font-size: 1.2em; }
-            p { margin: 0 0 .65em; white-space: pre-wrap; overflow-wrap: anywhere; }
-            ul { padding-inline-start: 1.5em; overflow-wrap: anywhere; }
-            @media print { body { max-width: none; margin: 0; padding: 0; } h2 { break-after: avoid; } li { break-inside: avoid; } }
+            :root { color-scheme: light dark; }
+            body { max-width: 46rem; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 2.5rem) 2.5rem;
+              font: 1rem/1.6 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: CanvasText; background: Canvas; }
+            header { padding-bottom: 1.25rem; border-bottom: 1px solid GrayText; margin-bottom: 1.4rem; }
+            h1, h2, h3, h4, h5, h6 { line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+            h1 { font-size: 1.75rem; margin: 0 0 .45rem; } h2 { font-size: 1.25rem; }
+            h3, h4, h5, h6 { font-size: 1.08rem; } h2, h3, h4, h5, h6 { margin: 1.3em 0 .45em; }
+            p, ol, ul { margin: 0 0 .8rem; overflow-wrap: anywhere; }
+            ul, ol { padding-inline-start: 1.65rem; } li + li { margin-top: .3rem; }
+            code { font: .9em Consolas, monospace; background: color-mix(in srgb, CanvasText 9%, Canvas);
+              padding: .08em .25em; border-radius: .2em; }
+            a { color: LinkText; text-underline-offset: .15em; } a:focus-visible { outline: 2px solid Highlight; }
+            .meta, footer { font-size: .88rem; } .meta { margin: 0; } footer { margin-top: 1.6rem; }
+            details { margin: 1rem 0; } summary { cursor: pointer; font-weight: 600; } details > div { margin-top: .7rem; }
+            .references { font-size: .88rem; } :target { outline: 1px solid Highlight; outline-offset: .25rem; scroll-margin-block: .8rem; }
+            @page { margin: 16mm; }
+            @media print {
+              :root { color-scheme: light; } body { max-width: none; margin: 0; padding: 0; color: #111; background: #fff; font-size: 11pt; }
+              h1, h2, h3, h4, h5, h6 { break-after: avoid; } li { break-inside: avoid; }
+              a { color: inherit; } .screen-only { display: none; }
+              details::details-content { content-visibility: visible; display: block; height: auto; }
+            }
             </style></head><body>
             """);
-        html.Append("<h1>").Append(WebUtility.HtmlEncode(Title)).Append("</h1><p><strong>")
-            .Append(WebUtility.HtmlEncode(Subject)).Append("</strong></p><p>").Append(WebUtility.HtmlEncode(Scope)).Append("</p><p>").Append(WebUtility.HtmlEncode(Summary)).AppendLine("</p>");
+        html.Append("<header><h1>").Append(WebUtility.HtmlEncode(Subject)).Append("</h1><p class=\"meta\">")
+            .Append(WebUtility.HtmlEncode(Scope)).AppendLine("</p></header><main>");
         foreach (var section in Sections)
         {
-            html.Append("<section><h2>").Append(WebUtility.HtmlEncode(section.Heading)).Append("</h2><p>")
-                .Append(WebUtility.HtmlEncode(section.Text)).AppendLine("</p>");
+            if (section.Details)
+                html.Append("<details><summary>").Append(WebUtility.HtmlEncode(section.Heading)).AppendLine("</summary><div>");
+            else
+            {
+                var tag = $"h{section.HeadingLevel}";
+                html.Append("<section><").Append(tag).Append('>');
+                ReportMarkdown.AppendInline(html, section.Heading, section);
+                html.Append("</").Append(tag).AppendLine(">");
+            }
+
+            ReportMarkdown.AppendBody(html, section);
             if (section.References.Count > 0)
             {
-                html.Append("<p>Supporting records ");
+                html.Append("<p class=\"references\">Supporting records ");
                 foreach (var number in section.References)
                     html.Append("<a href=\"#evidence-").Append(number).Append("\">[").Append(number).Append("]</a> ");
                 html.AppendLine("</p>");
             }
             if (section.Sources.Count > 0)
             {
-                html.AppendLine("<ul>");
+                html.AppendLine("<ul class=\"references\">");
                 foreach (var source in section.Sources)
                     html.Append("<li><a href=\"").Append(WebUtility.HtmlEncode(source.Source.Url.AbsoluteUri)).Append("\">")
                         .Append(WebUtility.HtmlEncode($"{source.Marker} {source.Source.Title}")).Append("</a> \u00B7 ")
-                        .Append(WebUtility.HtmlEncode(source.Source.Url.Host))
-                        .AppendLine("</li>");
+                        .Append(WebUtility.HtmlEncode(source.Source.Url.Host)).AppendLine("</li>");
                 html.AppendLine("</ul>");
             }
-            html.AppendLine("</section>");
+            html.AppendLine(section.Details ? "</div></details>" : "</section>");
         }
         if (Evidence.Count > 0)
         {
@@ -172,13 +202,20 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             {
                 var item = Evidence[index];
                 html.Append("<li id=\"evidence-").Append(index + 1).Append("\">")
-                    .Append(WebUtility.HtmlEncode(AnalysisSection.EvidenceLabel(item)))
-                    .Append(" \u2014 ").Append(WebUtility.HtmlEncode(item.Reference)).AppendLine("</li>");
+                    .Append(WebUtility.HtmlEncode(EvidenceLine(item)));
+                if (embedded)
+                    html.Append(" <a class=\"screen-only\" href=\"").Append(RecordEndpoint).Append(index + 1)
+                        .Append("\">Open original Windows record</a>");
+                html.AppendLine("</li>");
             }
             html.AppendLine("</ol></section>");
         }
+        html.Append("</main><footer>").Append(WebUtility.HtmlEncode(Summary)).AppendLine("</footer>");
         return html.AppendLine("</body></html>").ToString();
     }
+
+    internal const string RecordEndpoint = "https://ezlog.invalid/record/";
+
 }
 
 internal sealed record AnalysisSection(string Heading, string Text, IReadOnlyList<DiagnosticRecord> Evidence)
@@ -187,6 +224,7 @@ internal sealed record AnalysisSection(string Heading, string Text, IReadOnlyLis
 
     internal IReadOnlyList<int> References { get; init; } = [];
     internal bool Details { get; init; }
+    internal int HeadingLevel { get; init; } = 2;
 
     internal static string EvidenceLabel(DiagnosticRecord item) =>
         $"{EvidenceSource(item.Record)} \u00B7 Event {item.Record.Id} \u00B7 {item.Record.Timestamp.ToLocalTime():g}";

@@ -112,8 +112,8 @@ internal sealed class AnalysisReportPrinter : IDisposable
         text.Blocks.Add(Paragraph(analysis.Summary, 12));
         foreach (var section in analysis.Sections)
         {
-            text.Blocks.Add(Paragraph(section.Heading, 15, FontWeights.SemiBold));
-            text.Blocks.Add(Paragraph(section.Text, 12));
+            text.Blocks.Add(Paragraph(ReportMarkdown.Plain(section.Heading), 15, FontWeights.SemiBold));
+            text.Blocks.Add(Paragraph(ReportMarkdown.Plain(section.Text), 12));
             if (section.References.Count > 0)
                 text.Blocks.Add(Paragraph(AnalysisReport.SupportingRecords(section), 11));
             foreach (var citation in section.Sources)

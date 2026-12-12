@@ -96,7 +96,8 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 Explain what the evidence means and what remains uncertain. Include patterns or conflicting evidence where useful.
                 If there is too little evidence to rank causes, say so plainly. Cite the exact Windows evidence ID in square
                 brackets after each evidence-backed claim, for example [E-00112233445566778899AABB]; use only IDs in the input.
-                Use short paragraphs, ## headings when helpful, and simple - bullets. Omit a report title, code fences, HTML,
+                Use short paragraphs, ## and ### headings when helpful, bullet or numbered lists, and sparing bold, italic, or
+                inline code formatting. Omit a report title, code fences, HTML,
                 images, tables, and Markdown links. Refer to redacted items by their role, such as the affected app.
                 Do not give the reader diagnostic chores. Return an empty sourceUrls array if you cite no online sources.
                 """
