@@ -363,27 +363,39 @@ public sealed partial class MainWindow
 
         var interval = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1));
         var nearbyGroups = TimelineBurst.Group(nearby.OrderByDescending(item => item.Timestamp)
-            .ThenBy(item => item.Key, StringComparer.Ordinal).ToArray(), TimeZoneInfo.Local)
-            .OrderBy(group => group.Incidents.Min(item => (item.Timestamp - incident.Timestamp).Duration())).ToArray();
+            .ThenBy(item => item.Key, StringComparer.Ordinal).ToArray(), TimeZoneInfo.Local);
+        const int previewCount = 6;
         panel.Children.Add(Heading("What else happened nearby"));
         panel.Children.Add(Text("Events within 5 minutes. Timing alone can't establish a cause.", secondary: true));
-        if (nearbyGroups.Length == 0)
+        if (nearbyGroups.Count == 0)
             panel.Children.Add(Text("No nearby events in the available records.", secondary: true));
         else
         {
+            var ordered = nearbyGroups.Select(group => (Group: group,
+                    Closest: group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!))
+                .OrderBy(item => (item.Closest.Timestamp - incident.Timestamp).Duration()).Take(previewCount)
+                .OrderBy(item => item.Closest.Timestamp);
+            if (nearbyGroups.Count > 1)
+                panel.Children.Add(Text(nearbyGroups.Count > previewCount
+                    ? "Closest events and groups, ordered oldest to newest, left to right."
+                    : "Oldest to newest, left to right.", secondary: true));
             var cards = new NearbyEventCards();
-            foreach (var group in nearbyGroups.Take(6))
+            var selectedDay = incident.Timestamp.ToLocalTime().Date;
+            foreach (var (group, closest) in ordered)
             {
-                var closest = group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!;
-                var amount = group.Incidents.Count > 1 ? $"{group.Incidents.Count:N0} events · " : "";
-                var card = EventAction(closest, amount + DescribeOffset(closest.Timestamp - incident.Timestamp), (_, _) =>
+                var local = closest.Timestamp.ToLocalTime();
+                var time = local.Date == selectedDay ? $"{local:HH:mm:ss}" : $"{local:d} {local:HH:mm:ss}";
+                var card = EventAction(closest, $"{time} · {DescribeOffset(closest.Timestamp - incident.Timestamp)}" +
+                    (group.Incidents.Count > 1 ? $" · {group.Incidents.Count:N0} events" : ""), (_, _) =>
                     DrillTo(group.Incidents.Select(item => item.Key).Append(incident.Key), "Nearby events", interval, closest.Key));
                 card.HorizontalAlignment = card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                card.VerticalAlignment = VerticalAlignment.Stretch;
+                card.VerticalContentAlignment = VerticalAlignment.Top;
                 cards.Children.Add(card);
             }
             panel.Children.Add(cards);
         }
-        if (nearbyGroups.Length > 6)
+        if (nearbyGroups.Count > previewCount)
             panel.Children.Add(Action($"Open all {nearby.Length} nearby events", (_, _) =>
                 OpenTimeline(new DrillFilter("Nearby events", null, null,
                     Keys: nearby.Select(item => item.Key).ToHashSet(StringComparer.Ordinal),

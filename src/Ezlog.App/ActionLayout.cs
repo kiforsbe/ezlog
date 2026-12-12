@@ -76,15 +76,18 @@ public sealed partial class MainWindow
         var headline = IncidentDescription.Headline(incident);
         var severity = IncidentSeverityClassifier.Classify(incident);
         var repeat = TimelineRow.RepeatMetadata(incident);
-        if (repeat.Length > 0)
-            metadata = $"{metadata} · {repeat}";
         var content = new StackPanel { Spacing = 3 };
-        content.Children.Add(Text(headline));
-        content.Children.Add(EventMetadata(severity, metadata));
+        var title = Text(headline);
+        title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        content.Children.Add(title);
+        content.Children.Add(Text(metadata, secondary: true));
+        if (repeat.Length > 0)
+            content.Children.Add(Text(repeat, secondary: true));
         var row = WithEventIcon(content, incident.Category, incident.Kind, severity);
         var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Left };
+        var accessibleMetadata = repeat.Length == 0 ? metadata : $"{metadata} · {repeat}";
         AutomationProperties.SetName(button, severity == IncidentSeverity.Routine
-            ? $"{headline}, {metadata}" : $"{headline}, {severity}, {metadata}");
+            ? $"{headline}, {accessibleMetadata}" : $"{headline}, {severity}, {accessibleMetadata}");
         button.Click += handler;
         return button;
     }
@@ -120,25 +123,28 @@ public sealed partial class MainWindow
         private Size Layout(double width, bool arrange)
         {
             var columns = width >= 2 * MinimumColumnWidth + Gap ? 2 : 1;
+            if (!arrange)
+            {
+                for (var index = 0; index < Children.Count; index++)
+                {
+                    var fullRow = columns == 1 || (index == Children.Count - 1 && index % 2 == 0);
+                    var cardWidth = fullRow ? width : (width - Gap) / 2;
+                    Children[index].Measure(new Size(cardWidth, double.PositiveInfinity));
+                }
+            }
+
+            var sharedHeight = columns == 2 ? Children.Select(card => card.DesiredSize.Height).DefaultIfEmpty().Max() : 0;
             var y = 0d;
-            for (var index = 0; index < Children.Count;)
+            for (var index = 0; index < Children.Count; index += columns)
             {
                 var count = Math.Min(columns, Children.Count - index);
                 var cardWidth = (width - (count - 1) * Gap) / count;
-                var height = 0d;
-                for (var column = 0; column < count; column++)
-                {
-                    var card = Children[index + column];
-                    if (!arrange)
-                        card.Measure(new Size(cardWidth, double.PositiveInfinity));
-                    height = Math.Max(height, card.DesiredSize.Height);
-                }
+                var height = columns == 2 ? sharedHeight : Children[index].DesiredSize.Height;
                 if (arrange)
                     for (var column = 0; column < count; column++)
                         Children[index + column].Arrange(new Rect(column * (cardWidth + Gap), y, cardWidth, height));
 
-                index += count;
-                y += height + (index < Children.Count ? Gap : 0);
+                y += height + (index + count < Children.Count ? Gap : 0);
             }
             return new Size(width, y);
         }
