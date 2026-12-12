@@ -107,15 +107,24 @@ internal sealed class AnalysisReportPrinter : IDisposable
             TextWrapping = TextWrapping.Wrap
         };
         text.Blocks.Add(Paragraph(AnalysisReport.Title, 23, FontWeights.SemiBold));
+        text.Blocks.Add(Paragraph(analysis.Subject, 16, FontWeights.SemiBold));
+        text.Blocks.Add(Paragraph(analysis.Scope, 12));
         text.Blocks.Add(Paragraph(analysis.Summary, 12));
         foreach (var section in analysis.Sections)
         {
             text.Blocks.Add(Paragraph(section.Heading, 15, FontWeights.SemiBold));
             text.Blocks.Add(Paragraph(section.Text, 12));
-            foreach (var item in section.Evidence)
-                text.Blocks.Add(Paragraph($"{AnalysisSection.EvidenceLabel(item)} · {item.Reference}", 11));
+            if (section.References.Count > 0)
+                text.Blocks.Add(Paragraph(AnalysisReport.SupportingRecords(section), 11));
             foreach (var source in section.Sources)
                 text.Blocks.Add(Paragraph($"{source.Title}\n{source.Url.AbsoluteUri}", 11));
+        }
+
+        if (analysis.Evidence.Count > 0)
+        {
+            text.Blocks.Add(Paragraph("Windows evidence", 15, FontWeights.SemiBold));
+            for (var index = 0; index < analysis.Evidence.Count; index++)
+                text.Blocks.Add(Paragraph($"[{index + 1}] {AnalysisReport.EvidenceLine(analysis.Evidence[index])}", 11));
         }
 
         AddPage(text);

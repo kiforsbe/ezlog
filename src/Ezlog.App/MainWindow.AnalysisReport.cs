@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace Ezlog.App;
@@ -27,36 +27,133 @@ public sealed partial class MainWindow
 
         renderedAnalysisReport = report;
         AnalysisContent.Children.Clear();
-        AnalysisContent.Children.Add(Text(report.Summary, secondary: true));
-        foreach (var section in report.Sections)
+        var overview = new StackPanel { Spacing = 6 };
+        overview.Children.Add(Heading(report.Subject, title: true));
+        overview.Children.Add(ReportText(report.Scope, secondary: true));
+        var overviewCard = new Border { Child = overview, Style = (Style)Workspace.Resources["AnalysisSummaryCardStyle"] };
+        AnalysisContent.Children.Add(overviewCard);
+
+        var evidenceRows = new StackPanel { Spacing = 6 };
+        var evidence = new Expander
         {
-            var group = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 8) };
-            group.Children.Add(Heading(section.Heading));
-            group.Children.Add(Text(section.Text));
-            foreach (var item in section.Evidence)
+            Header = $"Windows evidence ({report.Evidence.Count})",
+            Content = evidenceRows,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        var records = new List<Expander>();
+        evidence.Expanding += (_, _) =>
+        {
+            if (records.Count > 0)
+                return;
+            foreach (var item in report.Evidence)
             {
-                var header = new StackPanel { Spacing = 3 };
-                header.Children.Add(Text(AnalysisSection.EvidenceLabel(item)));
-                header.Children.Add(Text(item.Reference, secondary: true));
-                var detail = new Expander
+                var number = records.Count + 1;
+                var row = new Expander
                 {
-                    Header = header,
+                    Header = Text($"[{number}] {AnalysisSection.EvidenceLabel(item)}"),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch
                 };
-                AutomationProperties.SetName(detail, $"Evidence {item.Reference}, {item.Record.Provider} event {item.Record.Id}");
-                detail.Expanding += (_, _) => detail.Content ??= BuildRecordContent(item.Record);
-                group.Children.Add(detail);
+                row.Expanding += (_, _) =>
+                {
+                    if (row.Content is not null)
+                        return;
+                    var original = new StackPanel { Spacing = 6 };
+                    original.Children.Add(ReportText(item.Reference, secondary: true));
+                    original.Children.Add(BuildRecordContent(item.Record));
+                    row.Content = original;
+                };
+                records.Add(row);
+                evidenceRows.Children.Add(row);
+            }
+        };
+
+        foreach (var section in report.Sections)
+        {
+            var group = new StackPanel { Spacing = 8 };
+            group.Children.Add(ReportText(section.Text));
+            if (section.References.Count > 0)
+            {
+                var supporting = new HyperlinkButton
+                {
+                    Content = Text($"Supporting records ({section.References.Count})"),
+                    Padding = new Thickness(0, 4, 0, 4)
+                };
+                supporting.Click += (_, _) =>
+                {
+                    evidence.IsExpanded = true;
+                    if (records.Count == 0)
+                        return;
+                    var first = records[section.References[0] - 1];
+                    first.IsExpanded = true;
+                    AnalysisPage.UpdateLayout();
+                    first.Focus(FocusState.Programmatic);
+                    first.StartBringIntoView();
+                };
+                group.Children.Add(supporting);
             }
             foreach (var source in section.Sources)
             {
-                var link = new HyperlinkButton { Content = $"{source.Title} · {source.Url.Host}", NavigateUri = source.Url };
+                var link = new HyperlinkButton
+                {
+                    Content = Text($"{source.Title} \u00B7 {source.Url.Host}"),
+                    NavigateUri = source.Url,
+                    Padding = new Thickness(0, 4, 0, 4)
+                };
                 ToolTipService.SetToolTip(link, source.Url.AbsoluteUri);
                 group.Children.Add(link);
             }
-            AnalysisContent.Children.Add(group);
+
+            if (section.Details)
+                AnalysisContent.Children.Add(new Expander
+                {
+                    Header = Text(section.Heading),
+                    Content = group,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                });
+            else
+            {
+                group.Children.Insert(0, Heading(section.Heading));
+                group.Margin = new Thickness(0, 6, 0, 6);
+                AnalysisContent.Children.Add(group);
+            }
         }
+
+        if (report.Evidence.Count > 0)
+            AnalysisContent.Children.Add(evidence);
+        AnalysisContent.Children.Add(ReportText(report.Summary, secondary: true));
         AnalysisPage.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private static TextBlock ReportText(string value, bool secondary = false)
+    {
+        var text = Text(value, secondary);
+        text.IsTextSelectionEnabled = true;
+        if (!secondary)
+        {
+            text.FontSize = 15;
+            text.LineHeight = 23;
+        }
+        return text;
+    }
+
+    private async void CopyAnalysisReport_Click(object sender, RoutedEventArgs args)
+    {
+        if (analysisReport is not { } report)
+            return;
+
+        try
+        {
+            var data = new DataPackage();
+            data.SetText(report.ToPlainText());
+            Clipboard.SetContent(data);
+        }
+        catch (COMException)
+        {
+            await Dialog("Report could not be copied", Text("The clipboard is unavailable. Try again.")).ShowAsync();
+        }
     }
 
     private async void ExportAnalysisReport_Click(object sender, RoutedEventArgs args)

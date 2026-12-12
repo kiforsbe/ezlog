@@ -13,6 +13,10 @@ public sealed partial class DiagnosticCitations(DiagnosticBundle bundle, IReadOn
 
     public IEnumerable<DiagnosticRecord> ForText(string text) => Resolve(ReferencesIn(text));
 
+    public static string NumberReferences(string text, IReadOnlyDictionary<string, int> numbers) =>
+        EvidenceReference().Replace(text, match => numbers.TryGetValue(match.Value, out var number)
+            ? $"[{number}]" : match.Value);
+
     private IEnumerable<DiagnosticRecord> Resolve(IEnumerable<string> references)
     {
         foreach (var reference in references.Distinct(StringComparer.Ordinal))

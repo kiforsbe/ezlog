@@ -116,7 +116,9 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 set insufficientEvidence to true, leave rankedCauses empty, and explain what is missing. In the other case
                 set insufficientEvidence to false. Use an empty seriesPattern for a single occurrence and an empty
                 conflictingEvidence when there is none. Write uncertainty as findings about what the collected data could not
-                establish. Never give the reader diagnostic chores in any field. Use plain text and short paragraphs.
+                establish. Never give the reader diagnostic chores in any field. Lead with the outcome and explain jargon in
+                plain language. Use short paragraphs. Refer to redacted items by their role, such as the affected app or the
+                requesting process. Use exact E- references for provenance. Put URLs only in the sourceUrl field, with no Markdown.
                 Use an empty researchFindings array when web research is unavailable.
                 """
         };
