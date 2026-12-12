@@ -137,10 +137,34 @@ internal static class DiagnosticResponsesChecks
                 result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
                 "the result validates actual search, prefers cited URLs, removes unsafe URLs and retains local evidence");
         }
-        using (var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(output))))))
+        var sourceAnnotation = Frame(new
         {
-            await RejectCore(() => new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan,
-                Token, model, "{}", Allowed, research: true), DiagnosticResponseError.ResearchUnavailable);
+            type = "response.output_text.annotation.added",
+            annotation = new { type = "url_citation", url = "https://learn.microsoft.com/windows/", title = "Windows guidance" }
+        });
+        var searchCompleted = Frame(new { type = "response.web_search_call.completed", item_id = "ws_1", output_index = 0 });
+        var searchItem = Frame(new { type = "response.output_item.done", item = new
+        {
+            type = "web_search_call", id = "ws_1", status = "completed"
+        } });
+        var openPage = Frame(new { type = "response.output_item.done", item = new
+        {
+            type = "web_search_call", id = "ws_1", status = "completed", action = new { type = "open_page" }
+        } });
+        foreach (var (events, confirmed) in new[]
+        {
+            (searchCompleted + sourceAnnotation, true),
+            (searchItem + sourceAnnotation, true),
+            (searchCompleted + openPage + sourceAnnotation, false),
+            (sourceAnnotation, false)
+        })
+        {
+            using var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(events + Delta(output) + Completed()))));
+            var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan,
+                Token, model, "{}", Allowed, research: true);
+            Check(result.WebSearchRequested && result.WebSearchPerformed == confirmed && result.WebSources.Count == (confirmed ? 1 : 0) &&
+                result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                "streamed search evidence survives a sparse completion and uncertain research leaves the local diagnosis available");
         }
 
         var api = new Reply(async (request, token) =>

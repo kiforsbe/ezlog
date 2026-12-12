@@ -14,6 +14,9 @@ internal sealed record AnalysisReport(DateTimeOffset CreatedAt, string Summary, 
         var citations = new DiagnosticCitations(bundle, sharedReferences);
         var sections = new List<AnalysisSection>();
         Add("What Windows observed", result.Observed);
+        if (result.WebSearchRequested && !result.WebSearchPerformed)
+            Add("Online research unconfirmed",
+                "OpenAI did not confirm a completed web search. Treat the suggested checks as unverified. Try another web-search-capable model to get researched guidance.");
         Add("Pattern across occurrences", result.SeriesPattern);
         if (result.InsufficientEvidence)
             Add("Possible causes", "The shared evidence is insufficient to rank possible causes.");

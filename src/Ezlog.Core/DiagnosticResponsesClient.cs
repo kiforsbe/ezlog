@@ -11,7 +11,7 @@ public enum DiagnosticConnectionKind { ChatGptPlan, OpenAiApiKey }
 public enum DiagnosticResponseError
 {
     Authentication, ModelUnavailable, RateLimited, Timeout, ServiceUnavailable, Rejected,
-    Refused, Incomplete, InvalidResult, TooLarge, ResearchUnavailable
+    Refused, Incomplete, InvalidResult, TooLarge
 }
 
 public sealed class DiagnosticResponseException(DiagnosticResponseError error, string message) : Exception(message)
@@ -32,6 +32,7 @@ public sealed record DiagnosticAnalysisResult(string Observed, IReadOnlyList<Dia
     string ConflictingEvidence, string Uncertainty, IReadOnlyList<string> NextChecks, string SeriesPattern,
     bool InsufficientEvidence)
 {
+    public bool WebSearchRequested { get; init; }
     public bool WebSearchPerformed { get; init; }
     public IReadOnlyList<DiagnosticWebSource> WebSources { get; init; } = [];
 }
@@ -139,10 +140,10 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 _ => throw UnexpectedMediaType()
             }).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (research && !output.Searched)
-                throw Failure(DiagnosticResponseError.ResearchUnavailable,
-                    "OpenAI did not confirm a completed web search. Try another web-search-capable model.");
-            return ParseResult(output.Text, references) with { WebSearchPerformed = output.Searched, WebSources = output.Sources };
+            return ParseResult(output.Text, references) with
+            {
+                WebSearchRequested = research, WebSearchPerformed = output.Searched, WebSources = output.Sources
+            };
         }, token, research).ConfigureAwait(false);
     }
 
@@ -318,6 +319,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
         using var line = new MemoryStream();
         var frame = new StringBuilder();
         var partial = new StringBuilder();
+        var research = new StreamedResearch();
         (int Output, int Content)? textPosition = null;
         var partialBytes = 0;
         var chunk = new byte[8192];
@@ -362,7 +364,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 }
                 else if (value.Length == 0 && frame.Length > 0)
                 {
-                    var completed = ReadEvent(frame.ToString(), partial, ref partialBytes, ref textPosition);
+                    var completed = ReadEvent(frame.ToString(), partial, ref partialBytes, ref textPosition, research);
                     frame.Clear();
                     if (completed is not null)
                         return completed;
@@ -374,7 +376,7 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
     }
 
     private static CompletedResponse? ReadEvent(string frame, StringBuilder partial, ref int partialBytes,
-        ref (int Output, int Content)? textPosition)
+        ref (int Output, int Content)? textPosition, StreamedResearch research)
     {
         if (frame == "[DONE]")
             throw Incomplete();
@@ -402,8 +404,20 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 partial.Append(delta);
                 break;
             }
+            case "response.web_search_call.completed":
+                if (StringOf(item, "item_id") is { } id)
+                    research.CompletedCalls.Add(id);
+                break;
+            case "response.output_item.done":
+                if (item.TryGetProperty("item", out var output))
+                    research.ReadOutput(output);
+                break;
+            case "response.output_text.annotation.added":
+                if (item.TryGetProperty("annotation", out var annotation))
+                    ReadSource(annotation, cited: true, research.Sources);
+                break;
             case "response.completed":
-                return ReadCompletedResponse(item.GetProperty("response"), partial);
+                return ReadCompletedResponse(item.GetProperty("response"), partial, research);
         }
 
         return null;
@@ -422,56 +436,87 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
 
     private sealed record CompletedResponse(string Text, bool Searched, IReadOnlyList<DiagnosticWebSource> Sources);
 
-    private static CompletedResponse ReadCompletedResponse(JsonElement response, StringBuilder? partial = null)
+    private sealed class StreamedResearch
+    {
+        internal HashSet<string> CompletedCalls { get; } = new(StringComparer.Ordinal);
+        internal HashSet<string> OtherActions { get; } = new(StringComparer.Ordinal);
+        internal List<DiagnosticWebSource> Sources { get; } = [];
+        private bool searchWithoutId;
+
+        internal bool Searched => searchWithoutId || CompletedCalls.Any(id => !OtherActions.Contains(id));
+
+        internal void ReadOutput(JsonElement item)
+        {
+            if (StringOf(item, "type") == "web_search_call")
+            {
+                var id = StringOf(item, "id");
+                var action = item.TryGetProperty("action", out var value) && value.ValueKind == JsonValueKind.Object
+                    ? value : (JsonElement?)null;
+                var kind = action is { } details ? StringOf(details, "type") : null;
+                if (id is not null && kind is not (null or "search"))
+                    OtherActions.Add(id);
+                if (StringOf(item, "status") != "completed")
+                    return;
+                if (kind is null or "search")
+                {
+                    if (id is not null)
+                        CompletedCalls.Add(id);
+                    else
+                        searchWithoutId = true;
+                }
+                if (action is { } completed)
+                    ReadSources(completed, "sources", cited: false, Sources);
+            }
+            else if (StringOf(item, "type") == "message" && StringOf(item, "role") == "assistant" &&
+                item.TryGetProperty("content", out var content))
+            {
+                foreach (var part in content.EnumerateArray())
+                    if (StringOf(part, "type") == "output_text")
+                        ReadSources(part, "annotations", cited: true, Sources);
+            }
+        }
+    }
+
+    private static CompletedResponse ReadCompletedResponse(JsonElement response, StringBuilder? partial = null,
+        StreamedResearch? research = null)
     {
         if (StringOf(response, "status") != "completed" || HasValue(response, "error") || HasValue(response, "incomplete_details"))
             throw Incomplete();
-        return CompletedOutput(response, partial);
+        return CompletedOutput(response, partial, research ?? new());
     }
 
     private static DiagnosticResponseException UnexpectedMediaType() => Failure(DiagnosticResponseError.InvalidResult,
         "OpenAI returned an unexpected response format. Try again or export the analysis prompt.");
 
-    private static CompletedResponse CompletedOutput(JsonElement response, StringBuilder? partial)
+    private static CompletedResponse CompletedOutput(JsonElement response, StringBuilder? partial, StreamedResearch research)
     {
-        if (!response.TryGetProperty("output", out var output))
-            return new(CompleteText(null, partial), false, []);
-
         string? text = null;
-        var searched = false;
-        var sources = new List<DiagnosticWebSource>();
-        foreach (var item in output.EnumerateArray())
+        if (response.TryGetProperty("output", out var output))
         {
-            if (StringOf(item, "type") == "reasoning")
-                continue;
-            if (StringOf(item, "type") == "web_search_call")
+            foreach (var item in output.EnumerateArray())
             {
-                if (StringOf(item, "status") == "completed" &&
-                    item.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.Object)
-                {
-                    searched |= StringOf(action, "type") == "search";
-                    ReadSources(action, "sources", cited: false, sources);
-                }
-                continue;
-            }
-            if (StringOf(item, "type") != "message" || StringOf(item, "role") != "assistant")
-                throw InvalidResult();
-            if (StringOf(item, "status") is { } status && status != "completed")
-                throw Incomplete();
-            foreach (var part in item.GetProperty("content").EnumerateArray())
-            {
-                if (StringOf(part, "type") == "refusal")
-                    throw Refused();
-                if (StringOf(part, "type") != "output_text" || text is not null)
+                research.ReadOutput(item);
+                if (StringOf(item, "type") is "reasoning" or "web_search_call")
+                    continue;
+                if (StringOf(item, "type") != "message" || StringOf(item, "role") != "assistant")
                     throw InvalidResult();
-                text = part.GetProperty("text").GetString() ?? throw InvalidResult();
-                ReadSources(part, "annotations", cited: true, sources);
+                if (StringOf(item, "status") is { } status && status != "completed")
+                    throw Incomplete();
+                foreach (var part in item.GetProperty("content").EnumerateArray())
+                {
+                    if (StringOf(part, "type") == "refusal")
+                        throw Refused();
+                    if (StringOf(part, "type") != "output_text" || text is not null)
+                        throw InvalidResult();
+                    text = part.GetProperty("text").GetString() ?? throw InvalidResult();
+                }
             }
         }
 
         if (text is not null && StrictUtf8.GetByteCount(text) > MaxOutputBytes)
             throw ResponseTooLarge();
-        return new(CompleteText(text, partial), searched, searched ? sources.OrderByDescending(source => source.Cited)
+        var searched = research.Searched;
+        return new(CompleteText(text, partial), searched, searched ? research.Sources.OrderByDescending(source => source.Cited)
             .DistinctBy(source => source.Url.AbsoluteUri, StringComparer.Ordinal).Take(20).ToArray() : []);
     }
 
@@ -484,15 +529,18 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
             return;
 
         foreach (var entry in entries.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.Object || (cited && StringOf(entry, "type") != "url_citation") ||
-                StringOf(entry, "url") is not { Length: <= 2048 } address ||
-                !Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http") ||
-                url.UserInfo.Length != 0 || url.Host.Length == 0)
-                continue;
-            var title = StringOf(entry, "title")?.Trim();
-            sources.Add(new(url, title is { Length: > 0 and <= 240 } ? title : url.Host, cited));
-        }
+            ReadSource(entry, cited, sources);
+    }
+
+    private static void ReadSource(JsonElement entry, bool cited, List<DiagnosticWebSource> sources)
+    {
+        if (entry.ValueKind != JsonValueKind.Object || (cited && StringOf(entry, "type") != "url_citation") ||
+            StringOf(entry, "url") is not { Length: <= 2048 } address ||
+            !Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http") ||
+            url.UserInfo.Length != 0 || url.Host.Length == 0)
+            return;
+        var title = StringOf(entry, "title")?.Trim();
+        sources.Add(new(url, title is { Length: > 0 and <= 240 } ? title : url.Host, cited));
     }
 
     private static DiagnosticResponseException StreamingFailure(JsonElement item)
