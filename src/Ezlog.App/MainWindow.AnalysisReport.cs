@@ -24,32 +24,65 @@ public sealed partial class MainWindow
             AnalysisNavigation.Visibility = Visibility.Visible;
         });
 
+    private sealed class ReportNavigation
+    {
+        internal ulong? Id { get; set; }
+        internal TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private CancellationTokenSource? reportPreviewCancellation;
+    private ReportNavigation? pendingReportNavigation;
+
     private async void ShowAnalysisReport()
     {
         if (analysisReport is not { } report || ReferenceEquals(renderedAnalysisReport, report))
             return;
 
+        reportPreviewCancellation?.Cancel();
+        using var preview = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        preview.CancelAfter(TimeSpan.FromSeconds(8));
+        reportPreviewCancellation = preview;
         renderedAnalysisReport = report;
-        reportHtmlReady = false;
-        PrintAnalysisButton.IsEnabled = false;
-        AnalysisBrowser.Visibility = Visibility.Collapsed;
-        AnalysisFallback.Visibility = Visibility.Visible;
-        AnalysisFallbackText.Text = "Opening diagnostic report...";
 
+        // Keep the report readable while the browser starts or if its runtime is unavailable.
+        ShowReportFallback(report);
+        AnalysisBrowser.Visibility = Visibility.Visible;
+
+        var navigation = new ReportNavigation();
+        var initialization = analysisWebViewInitialization ??= InitializeReportBrowserAsync();
         try
         {
-            analysisWebViewInitialization ??= InitializeReportBrowserAsync();
-            await analysisWebViewInitialization;
-            if (lifetime.IsCancellationRequested || !ReferenceEquals(renderedAnalysisReport, report))
-                return;
+            await initialization.WaitAsync(preview.Token);
+            preview.Token.ThrowIfCancellationRequested();
+            pendingReportNavigation = navigation;
             AnalysisBrowser.CoreWebView2.NavigateToString(report.ToHtml(embedded: true));
-        }
-        catch (Exception error) when (error is COMException or InvalidOperationException or IOException)
-        {
-            if (lifetime.IsCancellationRequested || !ReferenceEquals(renderedAnalysisReport, report))
+            if (!await navigation.Completion.Task.WaitAsync(preview.Token))
                 return;
-            analysisWebViewInitialization = null;
-            ShowReportFallback(report);
+            preview.Token.ThrowIfCancellationRequested();
+
+            reportHtmlReady = true;
+            AnalysisFallback.Visibility = Visibility.Collapsed;
+            AnalysisBrowser.Opacity = 1;
+            AnalysisBrowser.IsHitTestVisible = true;
+        }
+        catch (Exception error) when (error is OperationCanceledException or COMException or InvalidOperationException
+            or IOException or UnauthorizedAccessException)
+        {
+            // The native report is already available.
+        }
+        finally
+        {
+            if (ReferenceEquals(analysisWebViewInitialization, initialization) &&
+                (initialization.IsCanceled || initialization.IsFaulted))
+                analysisWebViewInitialization = null;
+            if (ReferenceEquals(pendingReportNavigation, navigation))
+                pendingReportNavigation = null;
+            if (ReferenceEquals(reportPreviewCancellation, preview))
+            {
+                reportPreviewCancellation = null;
+                if (!reportHtmlReady && !lifetime.IsCancellationRequested)
+                    AnalysisBrowser.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
@@ -65,25 +98,26 @@ public sealed partial class MainWindow
         browser.NavigationStarting += ReportNavigationStarting;
         browser.NavigationCompleted += (_, args) =>
         {
-            if (lifetime.IsCancellationRequested || renderedAnalysisReport is not { } report ||
-                args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)
-                return;
-            if (!args.IsSuccess)
-            {
-                ShowReportFallback(report);
-                return;
-            }
-            reportHtmlReady = true;
-            AnalysisFallback.Visibility = Visibility.Collapsed;
-            AnalysisBrowser.Visibility = Visibility.Visible;
-            PrintAnalysisButton.IsEnabled = true;
+            if (pendingReportNavigation is { Id: var id } navigation && id == args.NavigationId)
+                navigation.Completion.TrySetResult(args.IsSuccess);
         };
     }
 
     private async void ReportNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
     {
-        if (args.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase) ||
-            args.Uri.StartsWith("about:blank#evidence-", StringComparison.OrdinalIgnoreCase))
+        // NavigateToString reports a data URL during navigation even though the document's origin is about:blank.
+        var generatedHtml = args.Uri.StartsWith("data:text/html;", StringComparison.OrdinalIgnoreCase);
+        var blank = args.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase);
+        if (!args.IsUserInitiated && (generatedHtml || blank) && pendingReportNavigation is { Id: null } navigation)
+        {
+            navigation.Id = args.NavigationId;
+            return;
+        }
+
+        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var target) &&
+            target.Fragment.StartsWith("#evidence-", StringComparison.Ordinal) &&
+            Uri.TryCreate(sender.Source, UriKind.Absolute, out var sourceDocument) &&
+            target.GetLeftPart(UriPartial.Query) == sourceDocument.GetLeftPart(UriPartial.Query))
             return;
 
         args.Cancel = true;
@@ -120,7 +154,8 @@ public sealed partial class MainWindow
     private void ShowReportFallback(AnalysisReport report)
     {
         reportHtmlReady = false;
-        AnalysisBrowser.Visibility = Visibility.Collapsed;
+        AnalysisBrowser.Opacity = 0;
+        AnalysisBrowser.IsHitTestVisible = false;
         AnalysisFallback.Visibility = Visibility.Visible;
         AnalysisFallbackText.Text = report.ToPlainText();
         PrintAnalysisButton.IsEnabled = true;
