@@ -366,12 +366,19 @@ public sealed partial class MainWindow
         panel.Children.Add(Text("Events within 5 minutes. Timing alone can't establish a cause.", secondary: true));
         if (nearbyGroups.Length == 0)
             panel.Children.Add(Text("No nearby events in the available records.", secondary: true));
-        foreach (var group in nearbyGroups.Take(6))
+        else
         {
-            var closest = group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!;
-            var amount = group.Incidents.Count > 1 ? $"{group.Incidents.Count:N0} events · " : "";
-            panel.Children.Add(EventAction(closest, amount + DescribeOffset(closest.Timestamp - incident.Timestamp), (_, _) =>
-                DrillTo(group.Incidents.Select(item => item.Key).Append(incident.Key), "Nearby events", interval, closest.Key)));
+            var cards = new NearbyEventCards();
+            foreach (var group in nearbyGroups.Take(6))
+            {
+                var closest = group.Incidents.MinBy(item => (item.Timestamp - incident.Timestamp).Duration())!;
+                var amount = group.Incidents.Count > 1 ? $"{group.Incidents.Count:N0} events · " : "";
+                var card = EventAction(closest, amount + DescribeOffset(closest.Timestamp - incident.Timestamp), (_, _) =>
+                    DrillTo(group.Incidents.Select(item => item.Key).Append(incident.Key), "Nearby events", interval, closest.Key));
+                card.HorizontalAlignment = card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                cards.Children.Add(card);
+            }
+            panel.Children.Add(cards);
         }
         if (nearbyGroups.Length > 6)
             panel.Children.Add(Action($"Open all {nearby.Length} nearby events", (_, _) =>

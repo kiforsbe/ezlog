@@ -76,10 +76,11 @@
                 <Button x:Name="FilterChip" Visibility="Collapsed" Click="ClearFilter_Click"
                     HorizontalAlignment="Left" ToolTipService.ToolTip="Clear the Timeline drill-down filter" />
             </StackPanel>
-            <Grid x:Name="TimelinePage" Grid.Row="1" Margin="24,0,24,0" ColumnSpacing="16" RowSpacing="12">
+            <Grid x:Name="TimelinePage" Grid.Row="1" Margin="24,0,24,0" RowSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="TimelineListColumn" Width="3*" />
-                    <ColumnDefinition x:Name="TimelineDetailsColumn" Width="2*" />
+                    <ColumnDefinition x:Name="TimelineListColumn" Width="3*" MinWidth="300" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition x:Name="TimelineDetailsColumn" Width="2*" MinWidth="320" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="TimelineListArea" Height="*" />
@@ -140,9 +141,23 @@
                     <Button x:Name="LoadOlderButton" Grid.Row="2" Content="Show older results" Click="LoadOlder_Click"
                         Visibility="Collapsed" HorizontalAlignment="Left" />
                 </Grid>
-                <Border x:Name="TimelineDetailBorder" Grid.Column="1"
-                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
-                    <ScrollViewer x:Name="TimelineDetailScroll" Padding="16,0,1,16">
+                <local:TimelineDivider x:Name="TimelineSplit" Grid.Column="1" Width="16"
+                    IsTabStop="True" UseSystemFocusVisuals="True" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    AutomationProperties.Name="Resize Timeline panes"
+                    ToolTipService.ToolTip="Drag to resize panes, or use the arrow keys"
+                    PointerPressed="TimelineSplit_PointerPressed" PointerMoved="TimelineSplit_PointerMoved"
+                    PointerReleased="TimelineSplit_PointerReleased" PointerCaptureLost="TimelineSplit_PointerCaptureLost"
+                    KeyDown="TimelineSplit_KeyDown">
+                    <Grid Background="Transparent">
+                        <Border Width="1" HorizontalAlignment="Center"
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <Border Width="4" Height="36" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </Grid>
+                </local:TimelineDivider>
+                <Border x:Name="TimelineDetailBorder" Grid.Column="2"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                    <ScrollViewer x:Name="TimelineDetailScroll" Padding="8,0,1,16">
                         <StackPanel x:Name="TimelineDetail" Spacing="12" />
                     </ScrollViewer>
                 </Border>

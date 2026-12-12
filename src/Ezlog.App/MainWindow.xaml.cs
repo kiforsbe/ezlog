@@ -110,24 +110,28 @@ public sealed partial class MainWindow : Window
             return;
 
         narrow = stackDetails;
+        TimelineSplit.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        TimelineListColumn.MinWidth = narrow ? 0 : 300;
+        TimelineDetailsColumn.MinWidth = narrow ? 0 : 320;
         ApplyLayout(TimelineListColumn, TimelineDetailsColumn, TimelineListArea, TimelineDetailsArea,
-            TimelineDetailBorder, 3, 2);
+            TimelineDetailBorder, timelineListWeight, 1 - timelineListWeight, detailColumn: 2, widePadding: 8);
         ApplyLayout(StatisticsListColumn, StatisticsDetailsColumn, StatisticsListArea, StatisticsDetailsArea,
             StatisticsDetailBorder, 2, 3);
     }
 
     private void ApplyLayout(ColumnDefinition firstColumn, ColumnDefinition secondColumn,
-        RowDefinition firstRow, RowDefinition secondRow, Border detail, double firstWidth, double secondWidth)
+        RowDefinition firstRow, RowDefinition secondRow, Border detail, double firstWidth, double secondWidth,
+        int detailColumn = 1, double widePadding = 16)
     {
         firstColumn.Width = new GridLength(narrow ? 1 : firstWidth, GridUnitType.Star);
         secondColumn.Width = narrow ? new GridLength(0) : new GridLength(secondWidth, GridUnitType.Star);
         firstRow.Height = new GridLength(1, GridUnitType.Star);
         secondRow.Height = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         Grid.SetRow(detail, narrow ? 1 : 0);
-        Grid.SetColumn(detail, narrow ? 0 : 1);
-        detail.BorderThickness = narrow ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+        Grid.SetColumn(detail, narrow ? 0 : detailColumn);
+        detail.BorderThickness = narrow ? new Thickness(0, 1, 0, 0) : new Thickness(detailColumn == 1 ? 1 : 0, 0, 0, 0);
         if (detail.Child is ScrollViewer scroll)
-            scroll.Padding = narrow ? new Thickness(1, 10, 1, 10) : new Thickness(16, 0, 1, 16);
+            scroll.Padding = narrow ? new Thickness(1, 10, 1, 10) : new Thickness(widePadding, 0, 1, 16);
     }
 
     private void RefreshVisiblePage()

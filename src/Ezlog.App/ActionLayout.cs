@@ -103,6 +103,47 @@ public sealed partial class MainWindow
         return row;
     }
 
+    private sealed partial class NearbyEventCards : Panel
+    {
+        private const double Gap = 8;
+        private const double MinimumColumnWidth = 300;
+
+        protected override Size MeasureOverride(Size availableSize) =>
+            Layout(double.IsFinite(availableSize.Width) ? availableSize.Width : MinimumColumnWidth, arrange: false);
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            Layout(finalSize.Width, arrange: true);
+            return finalSize;
+        }
+
+        private Size Layout(double width, bool arrange)
+        {
+            var columns = width >= 2 * MinimumColumnWidth + Gap ? 2 : 1;
+            var y = 0d;
+            for (var index = 0; index < Children.Count;)
+            {
+                var count = Math.Min(columns, Children.Count - index);
+                var cardWidth = (width - (count - 1) * Gap) / count;
+                var height = 0d;
+                for (var column = 0; column < count; column++)
+                {
+                    var card = Children[index + column];
+                    if (!arrange)
+                        card.Measure(new Size(cardWidth, double.PositiveInfinity));
+                    height = Math.Max(height, card.DesiredSize.Height);
+                }
+                if (arrange)
+                    for (var column = 0; column < count; column++)
+                        Children[index + column].Arrange(new Rect(column * (cardWidth + Gap), y, cardWidth, height));
+
+                index += count;
+                y += height + (index < Children.Count ? Gap : 0);
+            }
+            return new Size(width, y);
+        }
+    }
+
     private sealed partial class ActionRow : Panel
     {
         private const double Gap = 8;
