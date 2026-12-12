@@ -305,9 +305,9 @@ public sealed partial class MainWindow
             var findings = IncidentAnalysis.Analyze(incidents, selected, detailRange);
             var evidenceRange = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow.Add(TimeSpan.FromTicks(1)));
             AddDiagnosticActions(panel, selected, incidents, findings, evidenceRange);
-            AddDiagnosis(panel, selected, incidents, findings);
+            AddAutomaticDiagnosis(panel, selected, incidents, findings, detailRange);
         }
-        if (description.Details.Count > 0)
+        if (description.Details.Count > 0 && !UsesLocalInspection(incident))
         {
             panel.Children.Add(Heading("Details Windows captured"));
             foreach (var fact in description.Details)

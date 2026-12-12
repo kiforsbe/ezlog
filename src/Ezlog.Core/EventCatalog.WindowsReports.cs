@@ -57,7 +57,7 @@ internal static partial class EventCatalog
             "0x142" => (Categories.Display, "App graphics access blocked", "Windows blocked an app's access to the GPU",
                 "Windows captured a diagnostic after blocking an app from using graphics hardware during timeout recovery."),
             "0x193" => (Categories.Display, "Graphics diagnostic", "Windows captured a graphics diagnostic",
-                "The Windows graphics subsystem captured diagnostic data while Windows was running. The report code does not identify why."),
+                "The DirectX graphics kernel saved diagnostic data while Windows was running. The capture code identifies the reporting component. The cause depends on the surrounding evidence."),
             "0x1A8" or "0x1B8" => (Categories.Display, "Black screen diagnostic", "Windows captured a black screen diagnostic",
                 "The graphics stack saved diagnostic data for a black screen."),
             _ => (Categories.Hardware, "Kernel diagnostic", "Windows kernel diagnostic",

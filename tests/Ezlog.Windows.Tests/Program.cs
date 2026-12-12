@@ -135,6 +135,49 @@ Equal(false, linkedGraphicsReports.Any(incident => IncidentAnalysis.GraphicsEvid
     "Graphics capture hints are no later than their report records");
 Console.WriteLine($"Graphics history resolved {linkedGraphicsReports.Length} capture-time hints. " +
     $"{graphicsFindings.Where(item => item.Basis == CauseBasis.Corroborated).Sum(item => item.AffectedCount)} report matches have corroborating evidence.");
+var deploymentSample = appx.FirstOrDefault(incident => incident.Records.Any(record =>
+    record.Id == 401 && record.Fields.TryGetValue("SystemActivityId", out var value) && Guid.TryParse(value, out _)));
+var inspectionSelection = new[] { deploymentSample, linkedGraphicsReports.FirstOrDefault() }.OfType<Incident>().ToArray();
+if (inspectionSelection.Length == 0)
+    inspectionSelection = incidents.Where(incident => incident.Records.Count > 0).Take(1).ToArray();
+if (inspectionSelection.Length > 0)
+{
+    var inspection = await WindowsDiagnosticInspection.CollectAsync(inspectionSelection, CancellationToken.None);
+    Equal(true, inspection.Inspections.Any(item => item.Title == "Surrounding Windows events"),
+        "Automatic diagnosis reads retained Windows history near selected events");
+    if (deploymentSample is not null)
+    {
+        var anchor = deploymentSample.Records.First(record => record.Id == 401);
+        var activity = Guid.Parse(anchor.Fields["SystemActivityId"]);
+        var deployment = inspection.Inspections.Single(item => item.Title == "App package deployment history");
+        Equal(true, deployment.Records.Any(record => record.Key == anchor.Key),
+            "Automatic deployment diagnosis rereads the originating activity");
+        Equal(true, deployment.Records.Where(record => record.Id != 400).All(record =>
+            Guid.TryParse(record.Fields.GetValueOrDefault("SystemActivityId"), out var linked) && linked == activity),
+            "Deployment activity evidence uses the exact Windows activity ID");
+        Equal(false, deployment.Result.Contains("could not", StringComparison.OrdinalIgnoreCase),
+            "Exact activity and possible recovery are both valid queries");
+        var selectedBeforeInspection = deploymentSample with { Records = [anchor] };
+        var (refreshed, diagnosticHistory) = IncidentBuilder.RefreshDiagnosticEvidence([selectedBeforeInspection],
+            [selectedBeforeInspection], inspection.Records);
+        Equal(selectedBeforeInspection.Key, refreshed.Single().Key,
+            "The local diagnosis retains the selected Timeline identity");
+        if (deploymentSample.Records.Count > 1)
+            Equal(true, refreshed.Single().Records.Count > 1, "The selected event absorbs newly retrieved companion evidence");
+        var findings = IncidentAnalysis.Analyze(diagnosticHistory, refreshed, range);
+        Equal(true, findings.Any(finding => finding.EvidenceRecords?.Any(record => record.Key == anchor.Key) == true),
+            "Built-in root causes cite the selected deployment evidence");
+        Console.WriteLine($"Automatic deployment inspection linked {deployment.Records.Count} Windows records.");
+    }
+    if (linkedGraphicsReports.Length > 0)
+    {
+        var graphics = inspection.Inspections.Single(item => item.Title == "Graphics capture evidence");
+        Equal(true, graphics.Result.Contains("original capture times", StringComparison.Ordinal),
+            "Graphics inspection distinguishes the original capture from the report time");
+        Console.WriteLine($"Automatic graphics inspection linked {graphics.Records.Count} capture-time records.");
+    }
+}
+
 var graphicsDrivers = await Task.Run(DisplayDriverInventory.Read);
 Equal(false, graphicsDrivers.Any(driver => string.IsNullOrWhiteSpace(driver.Device)), "Driver inventory reports named adapters");
 Console.WriteLine($"Current graphics inventory read {graphicsDrivers.Count} adapters.");

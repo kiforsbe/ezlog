@@ -97,7 +97,7 @@ internal static class DiagnosticResponsesChecks
         using (var http = new HttpClient(successful))
         {
             var result = await Analyze(new DiagnosticResponsesClient(http));
-            Check(result.RankedCauses is [{ EvidenceReferences: [Evidence] }] && result.NextChecks.Count == 1,
+            Check(result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
                 "a completed validated delta stream returns its ranked record-backed cause");
         }
 
@@ -105,9 +105,9 @@ internal static class DiagnosticResponsesChecks
         researchedOutput["researchFindings"] = JsonSerializer.SerializeToNode(new[]
         {
             Finding("cause", 1, "https://learn.microsoft.com/windows/", Evidence),
-            Finding("check", 1, "https://support.microsoft.com/windows", Evidence),
+            Finding("uncertainty", 1, "https://support.microsoft.com/windows", Evidence),
             Finding("cause", 1, "https://unverified.example/", Evidence),
-            Finding("check", 2, "https://support.microsoft.com/windows", Evidence),
+            Finding("uncertainty", 2, "https://support.microsoft.com/windows", Evidence),
             Finding("cause", 1, "https://learn.microsoft.com/windows/", "E-00112233445566778899AABC")
         });
         var researchReply = new Reply(async (request, token) =>
@@ -118,7 +118,7 @@ internal static class DiagnosticResponsesChecks
                 root.GetProperty("tools")[0].GetProperty("type").GetString() == "web_search",
                 "diagnostic research requires the web search tool");
             Check(root.GetProperty("text").GetProperty("format").GetProperty("schema").GetProperty("properties")
-                .TryGetProperty("researchFindings", out _), "the response schema requires source findings tied to causes or checks");
+                .TryGetProperty("researchFindings", out _), "the response schema requires source findings tied to causes or uncertainty");
             return Sse(Frame(new
             {
                 type = "response.completed",
@@ -149,10 +149,10 @@ internal static class DiagnosticResponsesChecks
                 result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
                 "the result validates actual search, prefers cited URLs, removes unsafe URLs and retains local evidence");
             Check(result.ResearchFindings is
-                [{ Target: DiagnosticResearchTarget.Cause, Number: 1 }, { Target: DiagnosticResearchTarget.Check, Number: 1 }] &&
+                [{ Target: DiagnosticResearchTarget.Cause, Number: 1 }, { Target: DiagnosticResearchTarget.Uncertainty, Number: 1 }] &&
                 result.ResearchFindings[0].Applicability.Contains(Evidence) &&
-                result.ResearchFindings[1].Impact.Contains("expected version"),
-                "retain source-backed comparisons and practical checks, excluding unverifiable citations and targets");
+                result.ResearchFindings[1].Impact.Contains("specific driver version"),
+                "retain source-backed comparisons and uncertainty, excluding unverifiable citations and targets");
         }
         var sourceAnnotation = Frame(new
         {
@@ -204,8 +204,8 @@ internal static class DiagnosticResponsesChecks
         await Reject(Sse(Delta(output) + "data: [DONE]\n\n"), DiagnosticResponseError.Incomplete);
         await Reject(Sse(Completed(Report("E-00112233445566778899AABC"))), DiagnosticResponseError.InvalidResult);
         await Reject(Sse(Completed(Report(Evidence).Replace($"\"{Evidence}\"", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
-        await Reject(Sse(Completed(Report(Evidence).Replace("A concrete check", "Follow E-00112233445566778899AABC", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
-        await Reject(Sse(Completed(Report(Evidence).Replace("\"A concrete check\"", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed(Report(Evidence).Replace("The initiating component is unknown.", "Missing data for E-00112233445566778899AABC", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed(Report(Evidence).Replace("The initiating component is unknown.", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
         await Reject(Sse(Frame(new { type = "response.refusal.delta", delta = "Private refusal" }) + Completed(output)), DiagnosticResponseError.Refused);
         await Reject(Sse(Frame(new { type = "response.completed", response = new { status = "completed", output = new[]
         {
@@ -244,7 +244,7 @@ internal static class DiagnosticResponsesChecks
                 target, number, sourceUrl,
                 finding = "The vendor documented this symptom for a specific driver release.",
                 applicability = $"The symptom is consistent with {reference}, but the event omits the driver version.",
-                impact = "Check the installed driver against the expected version to see whether the advisory applies."
+                impact = "The event omits the specific driver version that would establish whether the advisory applies."
             };
 
         async Task Reject(HttpResponseMessage response, DiagnosticResponseError expected)
@@ -272,17 +272,17 @@ internal static class DiagnosticResponsesChecks
             var bundle = DiagnosticBundle.Create(selection, incidents, [], range, range, [], [], null, start.AddDays(1));
             var shared = DiagnosticCloudEvidence.Create(bundle);
             var first = bundle.Records[0];
-            var output = Report(first.Reference).Replace("A concrete check", $"Review {first.Reference}", StringComparison.Ordinal)
+            var output = Report(first.Reference).Replace("The initiating component is unknown.", $"The initiating component is unknown in {first.Reference}.", StringComparison.Ordinal)
                 .Replace("The supporting event describes the timeout.", $"See {first.Reference}", StringComparison.Ordinal);
             using var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(output)))));
             var response = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token,
                 model, shared.Json, shared.References);
             var citations = new DiagnosticCitations(bundle, shared.References);
             var causeRecords = citations.ForCause(response.RankedCauses.Single()).ToArray();
-            var checkRecords = citations.ForText(response.NextChecks.Single()).ToArray();
-            Check(causeRecords.Length == 1 && checkRecords.Length == 1 &&
+            var uncertaintyRecords = citations.ForText(response.Uncertainty).ToArray();
+            Check(causeRecords.Length == 1 && uncertaintyRecords.Length == 1 &&
                 ReferenceEquals(causeRecords[0].Record, selection[0].Records[0]) &&
-                ReferenceEquals(checkRecords[0].Record, selection[0].Records[0]),
+                ReferenceEquals(uncertaintyRecords[0].Record, selection[0].Records[0]),
                 "the result links each citation to the exact original Windows record without duplicates within the section");
 
             if (selection.Length > 1)
@@ -317,7 +317,6 @@ internal static class DiagnosticResponsesChecks
         },
         conflictingEvidence = includePattern ? "None recorded." : "",
         uncertainty = "The initiating component is unknown.",
-        nextChecks = new[] { "A concrete check" },
         seriesPattern = includePattern ? "One occurrence." : "",
         insufficientEvidence = reference is null
     });

@@ -16,7 +16,15 @@ internal sealed record AnalysisReport(DateTimeOffset CreatedAt, string Summary, 
         Add("What Windows observed", result.Observed);
         if (result.WebSearchRequested && !result.WebSearchPerformed)
             Add("Online research unconfirmed",
-                "OpenAI did not confirm a completed web search. Treat the suggested checks as unverified. Try another web-search-capable model to get researched guidance.");
+                "OpenAI did not confirm a completed web search. This report relies on the collected Windows evidence.");
+        if (bundle.Inspections.Count > 0)
+        {
+            var inspected = bundle.Inspections.SelectMany(item => item.Records).Select(record => record.Key)
+                .ToHashSet(StringComparer.Ordinal);
+            var records = bundle.Records.Where(item => inspected.Contains(item.Record.Key)).ToArray();
+            var summaryText = string.Join("\n\n", bundle.Inspections.Select(item => $"{item.Title} · {item.Result}"));
+            sections.Add(new("What ezlog checked automatically", summaryText, records));
+        }
         Add("Pattern across occurrences", result.SeriesPattern);
         if (result.InsufficientEvidence)
             Add("Possible causes", "The shared evidence is insufficient to rank possible causes.");
@@ -29,16 +37,7 @@ internal sealed record AnalysisReport(DateTimeOffset CreatedAt, string Summary, 
             }
         Add("Conflicting evidence", result.ConflictingEvidence);
         Add("What remains uncertain", result.Uncertainty);
-        if (result.ResearchFindings.Any(item => item.Target == DiagnosticResearchTarget.Check))
-        {
-            for (var index = 0; index < result.NextChecks.Count; index++)
-            {
-                Add($"What to check next Â· {index + 1}", result.NextChecks[index]);
-                AddResearch(DiagnosticResearchTarget.Check, index + 1);
-            }
-        }
-        else
-            Add("What to check next", string.Join("\n\n", result.NextChecks.Select((check, index) => $"{index + 1}. {check}")));
+        AddResearch(DiagnosticResearchTarget.Uncertainty, 1);
         if (result.WebSearchPerformed && result.ResearchFindings.Count == 0)
             Add("Online research", "The search did not return a finding that could be tied to both a source and this PC's Windows evidence.");
         var createdAt = DateTimeOffset.Now;
@@ -58,7 +57,7 @@ internal sealed record AnalysisReport(DateTimeOffset CreatedAt, string Summary, 
             {
                 var heading = target == DiagnosticResearchTarget.Cause
                     ? $"What research adds to cause {number}"
-                    : $"How research informs check {number}";
+                    : "What research adds to the remaining uncertainty";
                 var text = $"{item.Finding}\n\nHow it fits this PC\n{item.Applicability}\n\nWhat this changes\n{item.Impact}";
                 sections.Add(new(heading, text, citations.ForText(text).ToArray()) { Sources = new[] { item.Source } });
             }

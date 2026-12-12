@@ -47,7 +47,9 @@ public sealed partial class DiagnosticCloudEvidence
             Spread(record.GraphicsEvidence?.Records ?? [], 12));
         var related = findings.SelectMany(item => item.ContextKeys).Where(incidents.ContainsKey)
             .SelectMany(key => incidents[key].Records.Take(3));
-        var candidates = primary.Concat(explicitEvidence).Concat(captureEvidence).Concat(related)
+        var inspected = bundle.Inspections.SelectMany(inspection => Spread(inspection.Records, 8))
+            .DistinctBy(record => record.Key).ToArray();
+        var candidates = primary.Concat(Spread(inspected, 48)).Concat(explicitEvidence).Concat(captureEvidence).Concat(related)
             .Concat(occurrences.SelectMany(item => Spread(item.Records, 5)))
             .Concat(context.SelectMany(item => Spread(item.Records, 4)))
             .DistinctBy(record => record.Key).Where(record => records.ContainsKey(record.Key))
@@ -91,6 +93,10 @@ public sealed partial class DiagnosticCloudEvidence
                 bundle.CollectionLimits,
                 SourceCoverage = coverage,
                 SystemAtCollection = system,
+                AutomaticInspections = bundle.Inspections.Select(item => new
+                {
+                    item.Title, item.Result, Evidence = References(item.Records, 16), MatchedRecords = item.Records.Count
+                }),
                 SelectedIncidentCount = bundle.Selected.Count,
                 Occurrences = occurrences.Select(Occurrence),
                 NotShownIndividually = bundle.Selected.Count - occurrences.Length,
@@ -210,6 +216,25 @@ public sealed partial class DiagnosticCloudEvidence
                     Fact("cbsExcerptCount", servicing.Excerpts.Count);
                 }
             }
+        }
+        else if (channel == EventCatalog.AppxLog && provider == "Microsoft-Windows-AppXDeployment-Server" && record.Version == 0)
+        {
+            Codes("ErrorCode", "Error");
+            Counters("DeploymentOperation", "ProcessCount");
+            Fact("deploymentActivity", aliases.Get("deployment", Read("SystemActivityId")));
+            Fact("package", aliases.Get("package", Read("ProcessingPackageFullName", "PackageFullName", "PackageMoniker")));
+            Fact("requestingProcess", aliases.Get("process", Read("CallingProcess")));
+            if (record.Id == 419)
+                Fact("blockingApps", aliases.Get("package-list", Read("filename")));
+            if (record.Id is 7017 or 7018)
+            {
+                Fact("blockedFile", aliases.Get("file", Read("FileName")));
+                Fact("holdingProcess", aliases.Get("process", Read("ExecutableName", "ApplicationUserModelId")));
+            }
+            if (record.Id == 605 && Read("FailedDeploymentState") == "DynamicDependenciesInUse")
+                Fact("failedDeploymentState", "Runtime dependency still in use");
+            if (record.Id == 400)
+                Fact("deploymentOutcome", "Package operation succeeded");
         }
         else if (EventCatalog.ApplicationKind(record) is "App crash" or "App hang")
         {

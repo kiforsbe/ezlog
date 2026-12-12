@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         SetButtonLabel(button, AnalysisActionLabel(), "\uE721");
     }
 
-    private Task<DiagnosticBundle> CollectDiagnosticBundleAsync(IReadOnlyList<Incident> selected,
+    private async Task<DiagnosticBundle> CollectDiagnosticBundleAsync(IReadOnlyList<Incident> selected,
         IReadOnlyList<Incident> snapshot, IReadOnlyList<CauseFinding> findings, DateRange selectionRange,
         StatisticsReport? statistics, CancellationToken token)
     {
@@ -64,8 +64,9 @@ public sealed partial class MainWindow
                 $"Graphics adapter at collection · {driver.Device} · driver {driver.Version ?? "version unavailable"}"));
         }
 
-        return Task.Run(() => DiagnosticBundle.Create(selected, snapshot, findings, selectionRange, available,
-            sourceCoverage, extras, statistics, DateTimeOffset.UtcNow), token);
+        var diagnosis = await InspectDiagnosisAsync(selected, snapshot, findings, selectionRange, token);
+        return await Task.Run(() => DiagnosticBundle.Create(diagnosis.Selected, diagnosis.Snapshot, diagnosis.Findings,
+            selectionRange, available, sourceCoverage, extras, statistics, DateTimeOffset.UtcNow, diagnosis.Inspections), token);
     }
 
     private async Task ExportDiagnosticPromptAsync(IReadOnlyList<Incident> selected, IReadOnlyList<Incident> snapshot,

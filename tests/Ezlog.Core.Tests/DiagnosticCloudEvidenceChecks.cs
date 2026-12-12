@@ -44,10 +44,17 @@ internal static class DiagnosticCloudEvidenceChecks
         var finding = new CauseFinding("Possible failure in the NVIDIA graphics path", CauseBasis.Corroborated, SymptomArea.Display,
             PrivateText, 1, [targets[0].Key], [context[0].Key]) { EvidenceRecords = [historical, unknown] };
         var app = Record(11, Now.AddMinutes(2), "Application", "Application Error", 1000, ("AppVersion", "192.168.10.13"));
+        var appxChannel = "Microsoft-Windows-AppXDeploymentServer/Operational";
+        var appxProvider = "Microsoft-Windows-AppXDeployment-Server";
+        var activity = "{2b169081-02d5-28a5-b359-0165deba5201}";
+        var deployment = Record(20, Now, appxChannel, appxProvider, 401, ("SystemActivityId", activity),
+            ("ErrorCode", "0x80073D02"), ("CallingProcess", PrivateText), ("DeploymentOperation", "2"));
+        var namedFile = Record(21, Now, appxChannel, appxProvider, 7017, ("SystemActivityId", activity),
+            ("FileName", PrivateText), ("ExecutableName", PrivateText));
         var bundle = DiagnosticBundle.Create(targets, [.. targets, .. context, Incident(app)], [finding], range, range,
             [new("System", Now.AddDays(-30), null), new("Application", null, $"Windows denied access. {PrivateText}"), new(PrivateText, null, PrivateText)],
             [$"Graphics adapter at collection · NVIDIA {PrivateText} · driver 31.0.15.6109", "Windows build at collection · 10.0.26100.0", PrivateText],
-            null, Now);
+            null, Now, [new("App package deployment history", "Windows returned two records for the exact deployment activity.", [deployment, namedFile])]);
 
         var payload = DiagnosticCloudEvidence.Create(bundle);
         using var document = JsonDocument.Parse(payload.Json);
@@ -67,7 +74,15 @@ internal static class DiagnosticCloudEvidenceChecks
             payload.Json.Contains("10.0.26100.0", StringComparison.Ordinal), "capture clues and useful bounded facts survive projection");
         Check(payload.Json.Contains("access denied", StringComparison.Ordinal) && root.GetProperty("occurrences")[0].GetProperty("timestamp").GetString()!.EndsWith('Z'),
             "limited coverage and UTC-only timestamps are explicit");
-        foreach (var secret in new[] { "zyxPRIVATE987", "SensitiveName", "sk-secret-token", "account.example", "9B564226", "63831748", "nvlddmkm.sys", "192.168.10.13", "<Event", "EventRecordId" })
+        var check = root.GetProperty("automaticInspections")[0];
+        var deploymentFacts = records.Single(item => item.GetProperty("reference").GetString() == DiagnosticBundleReference(bundle, deployment))
+            .GetProperty("facts");
+        var fileFacts = records.Single(item => item.GetProperty("reference").GetString() == DiagnosticBundleReference(bundle, namedFile))
+            .GetProperty("facts");
+        Check(check.GetProperty("evidence").GetArrayLength() == 2 && fileFacts.TryGetProperty("blockedFile", out _) &&
+            deploymentFacts.GetProperty("deploymentActivity").GetString() == fileFacts.GetProperty("deploymentActivity").GetString(),
+            "automatic inspection links hashed references and retains the association between each deployment and its blocker");
+        foreach (var secret in new[] { "zyxPRIVATE987", "SensitiveName", "sk-secret-token", "account.example", "9B564226", "63831748", "nvlddmkm.sys", "192.168.10.13", "2b169081", "<Event", "EventRecordId" })
             Check(!payload.Json.Contains(secret, StringComparison.OrdinalIgnoreCase), $"unexpected private value {secret}");
     }
 

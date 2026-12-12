@@ -233,7 +233,7 @@ public sealed partial class MainWindow
                 Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity));
 
         AddDiagnosticActions(target, selected, snapshot, findings, range, result, timeline);
-        AddDiagnosis(target, selected, snapshot, findings);
+        AddAutomaticDiagnosis(target, selected, snapshot, findings, range);
         AddEventGroups(target, result);
         if (result.Buckets.Count > 0)
         {
