@@ -93,11 +93,12 @@ public sealed partial class MainWindow
                 };
                 group.Children.Add(supporting);
             }
-            foreach (var source in section.Sources)
+            foreach (var citation in section.Sources)
             {
+                var source = citation.Source;
                 var link = new HyperlinkButton
                 {
-                    Content = Text($"{source.Title} \u00B7 {source.Url.Host}"),
+                    Content = Text($"{citation.Marker} {source.Title} \u00B7 {source.Url.Host}"),
                     NavigateUri = source.Url,
                     Padding = new Thickness(0, 4, 0, 4)
                 };

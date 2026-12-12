@@ -116,8 +116,8 @@ internal sealed class AnalysisReportPrinter : IDisposable
             text.Blocks.Add(Paragraph(section.Text, 12));
             if (section.References.Count > 0)
                 text.Blocks.Add(Paragraph(AnalysisReport.SupportingRecords(section), 11));
-            foreach (var source in section.Sources)
-                text.Blocks.Add(Paragraph($"{source.Title}\n{source.Url.AbsoluteUri}", 11));
+            foreach (var citation in section.Sources)
+                text.Blocks.Add(Paragraph($"{citation.Marker} {citation.Source.Title}\n{citation.Source.Url.AbsoluteUri}", 11));
         }
 
         if (analysis.Evidence.Count > 0)

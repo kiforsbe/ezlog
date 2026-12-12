@@ -15,22 +15,14 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
     {
         var citations = new DiagnosticCitations(bundle, sharedReferences);
         var sections = new List<AnalysisSection>();
-        Add("What happened", result.Observed);
-        if (result.InsufficientEvidence)
-            Add("Likely cause", "There is too little evidence to rank possible causes.");
-        else
-            for (var index = 0; index < result.RankedCauses.Count; index++)
+        foreach (var (heading, text) in ReadNarrative(result.ReportMarkdown))
+        {
+            var content = $"{heading}\n{text}";
+            sections.Add(new(heading, text, citations.ForText(content).ToArray())
             {
-                var cause = result.RankedCauses[index];
-                var heading = index == 0 ? $"Most likely cause: {cause.Title}" : $"Other possible cause: {cause.Title}";
-                sections.Add(new(heading, cause.Explanation, citations.ForCause(cause).ToArray()));
-                AddResearch(DiagnosticResearchTarget.Cause, index + 1);
-            }
-
-        Add("What remains uncertain", result.Uncertainty);
-        AddResearch(DiagnosticResearchTarget.Uncertainty, 1);
-        Add("Pattern across occurrences", result.SeriesPattern);
-        Add("Evidence that points elsewhere", result.ConflictingEvidence, details: true);
+                Sources = result.Citations.Where(item => content.Contains(item.Marker, StringComparison.Ordinal)).ToArray()
+            });
+        }
 
         if (bundle.Inspections.Count > 0)
         {
@@ -43,9 +35,9 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
         if (result.WebSearchRequested && !result.WebSearchPerformed)
             Add("Online research unconfirmed",
                 "OpenAI did not confirm a completed web search. This report relies on the collected Windows evidence.", details: true);
-        else if (result.WebSearchPerformed && result.ResearchFindings.Count == 0)
+        else if (result.WebSearchPerformed && result.Citations.Count == 0)
             Add("Online research",
-                "The search did not return a finding that could be tied to both a source and this PC's Windows evidence.", details: true);
+                "The report has no online citations that ezlog could verify.", details: true);
 
         var evidence = sections.SelectMany(section => section.Evidence).DistinctBy(item => item.Reference).ToArray();
         var numbers = evidence.Select((item, index) => (item.Reference, Number: index + 1))
@@ -72,16 +64,31 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             if (!string.IsNullOrWhiteSpace(content))
                 sections.Add(new(heading, content, citations.ForText(content).ToArray()) { Details = details });
         }
+    }
 
-        void AddResearch(DiagnosticResearchTarget target, int number)
+    private static IEnumerable<(string Heading, string Text)> ReadNarrative(string markdown)
+    {
+        using var reader = new StringReader(markdown);
+        var heading = "Diagnosis";
+        var body = new StringBuilder();
+        while (reader.ReadLine() is { } line)
         {
-            foreach (var item in result.ResearchFindings.Where(item => item.Target == target && item.Number == number))
+            line = line.TrimEnd();
+            var label = line.TrimStart('#');
+            if (label.Length < line.Length && label.StartsWith(' ') && !string.IsNullOrWhiteSpace(label))
             {
-                var text = $"{item.Finding.Trim()}\n\n{item.Applicability.Trim()}\n\n{item.Impact.Trim()}";
-                sections.Add(new("What online research adds", text, citations.ForText(text).ToArray())
-                    { Sources = new[] { item.Source }, Details = true });
+                if (body.Length > 0)
+                    yield return (heading, body.ToString().Trim());
+                heading = label.Trim();
+                body.Clear();
+                continue;
             }
+
+            if (line.Length > 0 || body.Length > 0)
+                body.AppendLine(line.StartsWith("- ", StringComparison.Ordinal) ? $"\u2022 {line[2..]}" : line);
         }
+        if (body.Length > 0 || heading != "Diagnosis")
+            yield return (heading, body.ToString().Trim());
     }
 
     private static string CleanText(string value) =>
@@ -101,7 +108,7 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             if (section.References.Count > 0)
                 text.AppendLine(SupportingRecords(section));
             foreach (var source in section.Sources)
-                text.AppendLine(source.Title).AppendLine(source.Url.AbsoluteUri);
+                text.AppendLine($"{source.Marker} {source.Source.Title}").AppendLine(source.Source.Url.AbsoluteUri);
         }
 
         if (Evidence.Count > 0)
@@ -150,9 +157,9 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             {
                 html.AppendLine("<ul>");
                 foreach (var source in section.Sources)
-                    html.Append("<li><a href=\"").Append(WebUtility.HtmlEncode(source.Url.AbsoluteUri)).Append("\">")
-                        .Append(WebUtility.HtmlEncode(source.Title)).Append("</a> \u00B7 ")
-                        .Append(WebUtility.HtmlEncode(source.Url.Host))
+                    html.Append("<li><a href=\"").Append(WebUtility.HtmlEncode(source.Source.Url.AbsoluteUri)).Append("\">")
+                        .Append(WebUtility.HtmlEncode($"{source.Marker} {source.Source.Title}")).Append("</a> \u00B7 ")
+                        .Append(WebUtility.HtmlEncode(source.Source.Url.Host))
                         .AppendLine("</li>");
                 html.AppendLine("</ul>");
             }
@@ -176,7 +183,7 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
 
 internal sealed record AnalysisSection(string Heading, string Text, IReadOnlyList<DiagnosticRecord> Evidence)
 {
-    internal IReadOnlyList<DiagnosticWebSource> Sources { get; init; } = [];
+    internal IReadOnlyList<DiagnosticWebCitation> Sources { get; init; } = [];
 
     internal IReadOnlyList<int> References { get; init; } = [];
     internal bool Details { get; init; }

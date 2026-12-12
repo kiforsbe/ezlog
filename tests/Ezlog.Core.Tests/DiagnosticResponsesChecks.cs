@@ -49,7 +49,8 @@ internal static class DiagnosticResponsesChecks
         using (var singleIncident = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(Report(Evidence, includePattern: false)))))))
         {
             var result = await Analyze(new DiagnosticResponsesClient(singleIncident));
-            Check(result.SeriesPattern == "" && result.ConflictingEvidence == "" && result.RankedCauses.Count == 1,
+            Check(!result.ReportMarkdown.Contains("Pattern across occurrences", StringComparison.Ordinal) &&
+                result.ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "an incident with no series or conflicting evidence still shows its record-backed cause");
         }
         foreach (var mediaType in new string?[] { null, "application/octet-stream", "text/plain" })
@@ -57,7 +58,7 @@ internal static class DiagnosticResponsesChecks
             var streamed = Sse(Delta(output) + Completed());
             streamed.Content.Headers.ContentType = mediaType is null ? null : new(mediaType);
             using var alternate = new HttpClient(new Reply((_, _) => Task.FromResult(streamed)));
-            Check((await Analyze(new DiagnosticResponsesClient(alternate))).RankedCauses is [{ EvidenceReferences: [Evidence] }],
+            Check((await Analyze(new DiagnosticResponsesClient(alternate))).ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "Completed event streams can be recognized even when a generic content type was supplied.");
         }
 
@@ -70,7 +71,7 @@ internal static class DiagnosticResponsesChecks
         }));
         using (var jsonTransport = new HttpClient(new Reply((_, _) => Task.FromResult(completedJson))))
         {
-            Check((await Analyze(new DiagnosticResponsesClient(jsonTransport))).RankedCauses is [{ EvidenceReferences: [Evidence] }],
+            Check((await Analyze(new DiagnosticResponsesClient(jsonTransport))).ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "A completed Responses API JSON envelope can be validated without a retry.");
         }
 
@@ -97,18 +98,18 @@ internal static class DiagnosticResponsesChecks
         using (var http = new HttpClient(successful))
         {
             var result = await Analyze(new DiagnosticResponsesClient(http));
-            Check(result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
+            Check(result.ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "a completed validated delta stream returns its ranked record-backed cause");
         }
 
         var researchedOutput = JsonNode.Parse(output)!.AsObject();
-        researchedOutput["researchFindings"] = JsonSerializer.SerializeToNode(new[]
+        researchedOutput["reportMarkdown"] = researchedOutput["reportMarkdown"]!.GetValue<string>() +
+            $"\n\nThe advisory explains this symptom [S1], although [{Evidence}] omits the driver version [S3]. " +
+            "Other claims have weak support [S2] [S5].";
+        researchedOutput["sourceUrls"] = JsonSerializer.SerializeToNode(new[]
         {
-            Finding("cause", 1, "https://learn.microsoft.com/windows/", Evidence),
-            Finding("uncertainty", 1, "https://support.microsoft.com/windows", Evidence),
-            Finding("cause", 1, "https://unverified.example/", Evidence),
-            Finding("uncertainty", 2, "https://support.microsoft.com/windows", Evidence),
-            Finding("cause", 1, "https://learn.microsoft.com/windows/", "E-00112233445566778899AABC")
+            "https://learn.microsoft.com/windows/", "https://unverified.example/",
+            "https://support.microsoft.com/windows", "https://learn.microsoft.com/windows/"
         });
         var researchReply = new Reply(async (request, token) =>
         {
@@ -118,7 +119,8 @@ internal static class DiagnosticResponsesChecks
                 root.GetProperty("tools")[0].GetProperty("type").GetString() == "web_search",
                 "diagnostic research requires the web search tool");
             Check(root.GetProperty("text").GetProperty("format").GetProperty("schema").GetProperty("properties")
-                .TryGetProperty("researchFindings", out _), "the response schema requires source findings tied to causes or uncertainty");
+                .EnumerateObject().Select(property => property.Name).SequenceEqual(["reportMarkdown", "sourceUrls"]),
+                "the schema contains a narrative and a small source map");
             return Sse(Frame(new
             {
                 type = "response.completed",
@@ -146,13 +148,13 @@ internal static class DiagnosticResponsesChecks
             var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token,
                 model, "{}", Allowed, research: true);
             Check(result.WebSearchPerformed && result.WebSources is [{ Cited: true, Title: "Windows guidance" }, { Cited: false }] &&
-                result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                result.ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "the result validates actual search, prefers cited URLs, removes unsafe URLs and retains local evidence");
-            Check(result.ResearchFindings is
-                [{ Target: DiagnosticResearchTarget.Cause, Number: 1 }, { Target: DiagnosticResearchTarget.Uncertainty, Number: 1 }] &&
-                result.ResearchFindings[0].Applicability.Contains(Evidence) &&
-                result.ResearchFindings[1].Impact.Contains("specific driver version"),
-                "retain source-backed comparisons and uncertainty, excluding unverifiable citations and targets");
+            Check(result.Citations is [{ Marker: "[S1]", Source.Title: "Windows guidance" }, { Marker: "[S3]" }] &&
+                result.ReportMarkdown.Contains("omits the driver version [S3]", StringComparison.Ordinal) &&
+                result.ReportMarkdown.Contains("(source unverified) (source unverified)", StringComparison.Ordinal) &&
+                !result.ReportMarkdown.Contains("[S2]", StringComparison.Ordinal),
+                "verified citations keep their original slots and missing or fabricated sources are marked unverified");
         }
         var sourceAnnotation = Frame(new
         {
@@ -180,7 +182,7 @@ internal static class DiagnosticResponsesChecks
             var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan,
                 Token, model, "{}", Allowed, research: true);
             Check(result.WebSearchRequested && result.WebSearchPerformed == confirmed && result.WebSources.Count == (confirmed ? 1 : 0) &&
-                result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                result.ReportMarkdown.Contains($"[{Evidence}]", StringComparison.Ordinal),
                 "streamed search evidence survives a sparse completion and uncertain research leaves the local diagnosis available");
         }
 
@@ -197,15 +199,14 @@ internal static class DiagnosticResponsesChecks
         {
             var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.OpenAiApiKey, Key,
                 model, "{}", Allowed, effort: "high");
-            Check(result.InsufficientEvidence && result.RankedCauses.Count == 0, "an honest insufficient-evidence result is preserved");
+            Check(result.ReportMarkdown.Contains("There is too little evidence to rank causes.", StringComparison.Ordinal) && result.Citations.Count == 0, "an honest insufficient-evidence result is preserved");
         }
 
         await Reject(Sse(Delta(output)), DiagnosticResponseError.Incomplete);
         await Reject(Sse(Delta(output) + "data: [DONE]\n\n"), DiagnosticResponseError.Incomplete);
         await Reject(Sse(Completed(Report("E-00112233445566778899AABC"))), DiagnosticResponseError.InvalidResult);
-        await Reject(Sse(Completed(Report(Evidence).Replace($"\"{Evidence}\"", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
-        await Reject(Sse(Completed(Report(Evidence).Replace("The initiating component is unknown.", "Missing data for E-00112233445566778899AABC", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
-        await Reject(Sse(Completed(Report(Evidence).Replace("The initiating component is unknown.", "", StringComparison.Ordinal))), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed("""{"reportMarkdown":" ","sourceUrls":[]}""")), DiagnosticResponseError.InvalidResult);
+        await Reject(Sse(Completed("""{"reportMarkdown":"Windows recorded a failure."}""")), DiagnosticResponseError.InvalidResult);
         await Reject(Sse(Frame(new { type = "response.refusal.delta", delta = "Private refusal" }) + Completed(output)), DiagnosticResponseError.Refused);
         await Reject(Sse(Frame(new { type = "response.completed", response = new { status = "completed", output = new[]
         {
@@ -238,15 +239,6 @@ internal static class DiagnosticResponsesChecks
         async Task<DiagnosticAnalysisResult> Analyze(DiagnosticResponsesClient client, CancellationToken token = default) =>
             await client.AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token, model, "{}", Allowed, token);
 
-        static object Finding(string target, int number, string sourceUrl, string reference) =>
-            new
-            {
-                target, number, sourceUrl,
-                finding = "The vendor documented this symptom for a specific driver release.",
-                applicability = $"The symptom is consistent with {reference}, but the event omits the driver version.",
-                impact = "The event omits the specific driver version that would establish whether the advisory applies."
-            };
-
         async Task Reject(HttpResponseMessage response, DiagnosticResponseError expected)
         {
             var handler = new Reply((_, _) => Task.FromResult(response));
@@ -272,18 +264,19 @@ internal static class DiagnosticResponsesChecks
             var bundle = DiagnosticBundle.Create(selection, incidents, [], range, range, [], [], null, start.AddDays(1));
             var shared = DiagnosticCloudEvidence.Create(bundle);
             var first = bundle.Records[0];
-            var output = Report(first.Reference).Replace("The initiating component is unknown.", $"The initiating component is unknown in {first.Reference}.", StringComparison.Ordinal)
-                .Replace("The supporting event describes the timeout.", $"See {first.Reference}", StringComparison.Ordinal);
+            var output = Report(first.Reference)
+                .Replace("The initiating component is unknown.", $"The initiating component is unknown in [{first.Reference.ToLowerInvariant()}].",
+                    StringComparison.Ordinal);
             using var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(output)))));
             var response = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token,
                 model, shared.Json, shared.References);
             var citations = new DiagnosticCitations(bundle, shared.References);
-            var causeRecords = citations.ForCause(response.RankedCauses.Single()).ToArray();
-            var uncertaintyRecords = citations.ForText(response.Uncertainty).ToArray();
-            Check(causeRecords.Length == 1 && uncertaintyRecords.Length == 1 &&
-                ReferenceEquals(causeRecords[0].Record, selection[0].Records[0]) &&
-                ReferenceEquals(uncertaintyRecords[0].Record, selection[0].Records[0]),
-                "the result links each citation to the exact original Windows record without duplicates within the section");
+            var records = citations.ForText(response.ReportMarkdown).ToArray();
+            var formatted = DiagnosticCitations.NumberReferences(response.ReportMarkdown,
+                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { [first.Reference] = 1 });
+            Check(records.Length == 1 && ReferenceEquals(records[0].Record, selection[0].Records[0]) &&
+                formatted.Split("[1]", StringSplitOptions.None).Length == 3 && !formatted.Contains("[[1]]", StringComparison.Ordinal),
+                "inline citations link to a single original Windows record and display as short, consistent references");
 
             if (selection.Length > 1)
             {
@@ -310,15 +303,12 @@ internal static class DiagnosticResponsesChecks
 
     private static string Report(string? reference, bool includePattern = true) => JsonSerializer.Serialize(new
     {
-        observed = "Windows recorded a test event.",
-        rankedCauses = reference is null ? [] : new[]
-        {
-            new { title = "Possible driver timeout", explanation = "The supporting event describes the timeout.", evidenceReferences = new[] { reference } }
-        },
-        conflictingEvidence = includePattern ? "None recorded." : "",
-        uncertainty = "The initiating component is unknown.",
-        seriesPattern = includePattern ? "One occurrence." : "",
-        insufficientEvidence = reference is null
+        reportMarkdown = "## What happened\nWindows recorded a test event.\n\n" +
+            (reference is null ? "There is too little evidence to rank causes." :
+                $"The supporting event describes the timeout [{reference}].") +
+            "\n\n## What remains uncertain\nThe initiating component is unknown." +
+            (includePattern ? "\n\n## Pattern across occurrences\n- One occurrence." : ""),
+        sourceUrls = Array.Empty<string>()
     });
 
     private static string Delta(string text) => Frame(new { type = "response.output_text.delta", output_index = 0, content_index = 0, delta = text });
