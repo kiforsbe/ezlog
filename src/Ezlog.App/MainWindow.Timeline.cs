@@ -136,6 +136,7 @@ public sealed partial class MainWindow
     {
         var results = TimelineResults().ToArray();
         var bursts = TimelineBurst.Group(results, TimeZoneInfo.Local);
+        var earlierMatches = TimelineBurst.WithEarlierMatches(results);
         var selectedKey = pendingTimelineKey ?? (TimelineList.SelectedItem as TimelineRow)?.Incident.Key;
         var focusResult = pendingTimelineKey is not null;
         pendingTimelineKey = null;
@@ -198,7 +199,7 @@ public sealed partial class MainWindow
                     }
                 }
                 timelineRows[index].Update(incident, DayLabel(incident.Timestamp), showDay, burst, child,
-                    burst is not null && expandedBursts.Contains(burst.Key));
+                    burst is not null && expandedBursts.Contains(burst.Key), earlierMatches.Contains(incident.Key));
             }
 
             if (selectedKey is not null && timelineRows.FirstOrDefault(row => row.Incident.Key == selectedKey) is { } selected)
@@ -276,7 +277,7 @@ public sealed partial class MainWindow
             : incidents.Count(item => item.Category == incident.Category && item.Kind == incident.Kind
                 && StringComparer.OrdinalIgnoreCase.Equals(item.EntityKey, incident.EntityKey)
                 && detailRange.Contains(item.Timestamp));
-        var fingerprint = $"{incident.Description}|{recurrence}|{string.Join(',', incident.Records.Select(record => record.Key))}|"
+        var fingerprint = $"{incident.Description}|{recurrence}|{incident.EarlierReportCount}|{string.Join(',', incident.Records.Select(record => record.Key))}|"
             + string.Join(',', nearby.Select(item => item.Key));
         var sameSelection = shownDetailKey == incident.Key;
         if (sameSelection && shownDetailFingerprint == fingerprint)
@@ -296,6 +297,8 @@ public sealed partial class MainWindow
         var description = IncidentDescription.Create(incident);
         panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What happened"));
         panel.Children.Add(Text(description.Summary));
+        if (incident.EarlierReportCount > 0)
+            panel.Children.Add(Text(TimelineRow.RepeatMetadata(incident), secondary: true));
         if (description.Affected is { } affected && !headline.Contains(affected, StringComparison.OrdinalIgnoreCase))
             panel.Children.Add(Text($"Affected · {affected}"));
         if (incident.Category != Categories.Markers)
@@ -526,7 +529,7 @@ public sealed class TimelineRow : INotifyPropertyChanged
     private bool isChild;
 
     internal void Update(Incident incident, string day, bool showDay, TimelineBurst? burst,
-        bool child, bool burstExpanded)
+        bool child, bool burstExpanded, bool hasEarlierMatch)
     {
         var oldAccessibleName = AccessibleName;
         var oldTitle = Title;
@@ -582,6 +585,8 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(Subtitle));
         }
         var repeat = RepeatMetadata(incident);
+        if (repeat.Length == 0 && hasEarlierMatch)
+            repeat = "Earlier events of this type";
         var metadata = burst is null ? repeat : repeat.Length == 0 ? FormatBurst(burst) : $"{FormatBurst(burst)} · {repeat}";
         if (Metadata != metadata)
         {
@@ -593,8 +598,12 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(AccessibleName));
     }
 
-    internal static string RepeatMetadata(Incident incident) => incident.RepeatedReportCount > 1
-        ? $"Same report logged {incident.RepeatedReportCount:N0} times" : "";
+    internal static string RepeatMetadata(Incident incident) => incident.EarlierReportCount switch
+    {
+        0 => "",
+        1 => "Same report logged once before",
+        var count => $"Same report logged {count:N0} times before"
+    };
 
     private static string FormatBurst(TimelineBurst burst)
     {

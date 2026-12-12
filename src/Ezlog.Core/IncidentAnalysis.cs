@@ -207,7 +207,7 @@ public static partial class IncidentAnalysis
     }
 
     private static bool IsReportReplay(Incident item) =>
-        (item.Records.Count > 1 && EventCatalog.IsApplicationReport(item.Records[0])) || IsDelayedGraphicsReport(item);
+        item.IsRepeatedReport || IsDelayedGraphicsReport(item);
 
     private static SymptomArea? AreaOf(string category) => category switch
     {

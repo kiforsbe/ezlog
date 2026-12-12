@@ -195,17 +195,17 @@ try {
     $diskRow = '^.+, ' + [regex]::Escape($diskTitle) + ', An operation on Disk 2[^\r\n]*, Warning$'
     Set-EventFilter 'Event severity' @('Information')
     $null = Wait-For 'the graphics report with the repeat note below its headline' {
-        Find-Control '(?s)^.+, Windows captured a graphics diagnostic .*Same report logged 2 times, Information$' -Regex
+        Find-Control '(?s)^.+, Windows captured a graphics diagnostic .*Same report logged once before, Information$' -Regex
     }
     if (Find-Control $diskTitle) { throw 'A warning was visible while filtering to Information.' }
     Set-EventFilter 'Event severity' @('Information','Warning')
     Set-EventFilter 'Event topics' @('Storage','Display')
     $null = Wait-For 'the disk group matching Storage and Warning' { Find-Control "Expand 3 events: $diskTitle" }
-    $null = Wait-For 'the report matching Display and Information' { Find-Control 'Same report logged 2 times' }
+    $null = Wait-For 'the report matching Display and Information' { Find-Control 'Same report logged once before' }
     if (Find-Control 'Photo Editor closed unexpectedly') { throw 'A crash was visible under the combined filters.' }
     Select-Control (Wait-For 'Statistics with the active filters' { Find-Control 'Statistics' })
     $null = Wait-For 'the filtered storage count' { Find-Control '^Storage activity, 3 events' -Regex }
-    $null = Wait-For 'the filtered display count' { Find-Control '^Display, 2 events' -Regex }
+    $null = Wait-For 'the filtered display count with separate report entries' { Find-Control '^Display, 3 events' -Regex }
     if (Find-Control 'Memory,.*events' -Regex) { throw 'Statistics included a topic outside the selection.' }
     Select-Control (Wait-For 'Timeline with the retained filters' { Find-Control 'Timeline' })
     Set-EventFilter 'Event topics' -All

@@ -31,7 +31,8 @@ public sealed record Incident(
     string Description,
     IReadOnlyList<EventRecord> Records)
 {
-    public int RepeatedReportCount { get; init; }
+    public bool IsRepeatedReport { get; init; }
+    public int EarlierReportCount { get; init; }
 }
 
 public readonly record struct DateRange(DateTimeOffset Start, DateTimeOffset End)

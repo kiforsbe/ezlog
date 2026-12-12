@@ -57,6 +57,7 @@ static void ApplicationReports()
     var crash = AppCrash(1, At(5), "Photo Editor", $"{{{reportId}}}");
     var report = Record("Application", "Windows Error Reporting", 1001, 2, At(5).AddMinutes(1),
         ("ReportId", reportId.ToLowerInvariant()), ("EventName", "APPCRASH"));
+    var replay = report with { RecordId = 8, Timestamp = At(5).AddMinutes(3) };
     var other = report with { RecordId = 3, Fields = Fields(("ReportId", Guid.NewGuid().ToString()),
         ("EventName", "APPCRASH")) };
     var unrelatedType = report with { RecordId = 4, Fields = Fields(("ReportId", reportId),
@@ -64,10 +65,11 @@ static void ApplicationReports()
     var laterCrash = AppCrash(5, At(5, 10), "Photo Editor", Guid.NewGuid().ToString());
     var blank = AppCrash(6, At(6), "", "");
     var hang = Record("Application", "Application Hang", 1002, 7, At(6), ("AppName", "Photo Editor"));
-    var results = IncidentBuilder.Build([report, unrelatedType, crash, other, laterCrash, blank, hang]);
+    var results = IncidentBuilder.Build([report, unrelatedType, crash, other, laterCrash, blank, hang, replay]);
     var incident = results.Single(item => item.Key == crash.Key);
     Expect(incident.Records.Select(item => item.RecordId).SequenceEqual([1L, 2L]), "Only corroborating report joins crash");
-    Expect(results.Count == 6, "Unmatched WERs and both subsequent crashes/hang stay independent");
+    Expect(results.Count == 7 && results.Single(item => item.Key == replay.Key).EarlierReportCount == 1,
+        "A replay stays visible at its own time and does not become evidence of a new crash");
     Expect(results.Single(item => item.Key == laterCrash.Key).EntityKey == incident.EntityKey, "Repeated app grouped");
     Expect(results.Single(item => item.Key == blank.Key).EntityName is null, "Unknown app remains unknown");
     Expect(results.Single(item => item.Key == hang.Key).Kind == "App hang", "Hang separate from crash");
@@ -123,13 +125,18 @@ static void RepeatedReports()
     var differentId = Report(4, At(3), "LiveKernelEvent", ("ReportId", Guid.NewGuid().ToString()), ("P1", "141"), ("P2", "1"));
     var noId = Report(5, At(3), "LiveKernelEvent", ("P1", "141"), ("P2", "1"));
     var differentGeneration = same with { Generation = "cleared", RecordId = 6 };
-    var results = IncidentBuilder.Build([same, first, changed, differentId, noId, differentGeneration]);
+    var close = same with { RecordId = 7, Timestamp = same.Timestamp.AddSeconds(12) };
+    var results = IncidentBuilder.Build([same, first, changed, differentId, noId, differentGeneration, close]);
     var incident = results.Single(item => item.Key == first.Key);
-    Expect(results.Count == 5 && incident.Timestamp == same.Timestamp &&
-        incident.Records.Select(item => item.RecordId).SequenceEqual([1L, 2L]) &&
-        incident.Title == "Graphics engine timed out (0x141)" && incident.RepeatedReportCount == 2 &&
-        incident.Description.Contains("logged this same report 2 times"),
-        "A repeated report stays visible on its latest log date without changing its identity or claiming a new incident");
+    Expect(results.Count == 7 && incident.Timestamp == first.Timestamp && !incident.IsRepeatedReport &&
+        incident.Title == "Graphics engine timed out (0x141)", "The oldest report keeps its original row and timestamp");
+    Expect(results.Single(item => item.Key == same.Key) is { IsRepeatedReport: true, EarlierReportCount: 1 } &&
+        results.Single(item => item.Key == close.Key) is { IsRepeatedReport: true, EarlierReportCount: 1 } &&
+        results.Where(item => item.Key != same.Key && item.Key != close.Key).All(item => item.EarlierReportCount == 0),
+        "Recent sibling entries stay available separately while only the older exact report is counted in the note");
+    var repeats = results.Where(item => item.Key == close.Key || item.Key == same.Key || item.Key == first.Key).ToArray();
+    Expect(TimelineBurst.Group(repeats, TimeZoneInfo.Utc).Select(group => group.Incidents.Count).SequenceEqual([2, 1]),
+        "Only the entries close together form an expandable Timeline burst");
 }
 
 static EventRecord Report(long recordId, DateTimeOffset time, string type, params (string, string)[] signature) =>
@@ -146,9 +153,9 @@ static void TimelineBursts()
     var scope = new[]
     {
         Hit("a", midnight.AddMinutes(6), "disk:0"),
-        Hit("b", midnight.AddMinutes(5), "disk:0"),
-        Hit("c", midnight.AddMinutes(5).AddSeconds(-30), "disk:1"),
-        Hit("d", midnight.AddMinutes(5).AddSeconds(-35), "disk:0"),
+        Hit("b", midnight.AddMinutes(6).AddSeconds(-15), "disk:0"),
+        Hit("c", midnight.AddMinutes(6).AddSeconds(-20), "disk:1"),
+        Hit("d", midnight.AddMinutes(6).AddSeconds(-25), "disk:0"),
         Hit("e", midnight.AddMinutes(3), "disk:0"),
         Hit("f", midnight.AddMinutes(2).AddSeconds(30), "disk:0", "Storage reset"),
         Hit("g", midnight.AddMinutes(2), "disk:0", provider: "storport"),
@@ -159,12 +166,21 @@ static void TimelineBursts()
     };
     var groups = TimelineBurst.Group(scope, TimeZoneInfo.Utc);
     Expect(groups.Select(group => group.Incidents.Count).SequenceEqual([2, 1, 1, 1, 1, 1, 1, 2, 1]),
-        "Group only adjacent matches within a minute, a day, a source and an entity");
+        "Group only adjacent matches within thirty seconds, a day, a source and an entity");
     Expect(groups.SelectMany(group => group.Incidents).SequenceEqual(scope), "Every exact incident stays selectable in order");
     var prepend = Hit("new", midnight.AddMinutes(6).AddSeconds(15), "disk:0");
     var updated = TimelineBurst.Group([prepend, ..scope], TimeZoneInfo.Utc);
     Expect(updated[0].Key == groups[0].Key && updated[0].Incidents.Count == 3,
         "Receiving a newer adjacent event keeps the expansion key");
+    var chain = new[] { prepend, scope[0], scope[1], scope[3] };
+    Expect(TimelineBurst.Group(chain, TimeZoneInfo.Utc).Select(group => group.Incidents.Count).SequenceEqual([3, 1]) &&
+        TimelineBurst.WithEarlierMatches(chain).SetEquals([prepend.Key]),
+        "A chain of small gaps never hides distant events in one burst, and the newest row indicates earlier activity");
+    var capture = Report(10, midnight.AddHours(2), "LiveKernelEvent", ("P1", "193"));
+    var earlierCapture = capture with { RecordId = 11, GraphicsEvidence = new(midnight.AddDays(-2), [], null) };
+    var laterCapture = capture with { GraphicsEvidence = new(midnight.AddDays(-1), [], null) };
+    Expect(TimelineBurst.Group(IncidentBuilder.Build([earlierCapture, laterCapture]), TimeZoneInfo.Utc).Count == 2,
+        "Different original graphics captures stay separate even when Windows logged them at exactly the same time");
 }
 
 static void EventPreviews()

@@ -18,7 +18,7 @@ public static partial class IncidentBuilder
 
         var evidence = new Dictionary<string, List<EventRecord>>(StringComparer.OrdinalIgnoreCase);
         var attached = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        JoinProblemReports(source, primaryReports, evidence, attached);
+        var repeatReports = JoinProblemReports(source, primaryReports, evidence, attached);
 
         JoinBootEvidence(source, evidence, attached);
         JoinSleepAndMemoryEvidence(source, evidence, attached);
@@ -32,6 +32,8 @@ public static partial class IncidentBuilder
             .Select(record =>
             {
                 var incident = EventCatalog.Interpret(record);
+                if (repeatReports.TryGetValue(record.Key, out var earlier))
+                    incident = incident with { IsRepeatedReport = true, EarlierReportCount = earlier };
                 return evidence.TryGetValue(record.Key, out var supporting)
                     ? EventCatalog.WithEvidence(incident, [record, ..supporting])
                     : incident;
@@ -41,9 +43,10 @@ public static partial class IncidentBuilder
             .ToArray();
     }
 
-    private static void JoinProblemReports(EventRecord[] source, ILookup<Guid, EventRecord> primaryReports,
+    private static Dictionary<string, int> JoinProblemReports(EventRecord[] source, ILookup<Guid, EventRecord> primaryReports,
         Dictionary<string, List<EventRecord>> evidence, HashSet<string> attached)
     {
+        var repeats = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var groups = source.Where(EventCatalog.IsApplicationReport).GroupBy(record =>
         {
             var id = ReadId(record, "ReportId");
@@ -58,6 +61,15 @@ public static partial class IncidentBuilder
 
         foreach (var group in groups)
         {
+            var reports = group.ToArray();
+            var earlier = 0;
+            for (var index = 1; index < reports.Length; index++)
+            {
+                while (reports[index].Timestamp - reports[earlier].Timestamp > TimelineBurst.MaximumSpan)
+                    earlier++;
+                repeats.Add(reports[index].Key, earlier);
+            }
+
             if (group.Key.Id is { } id && EventCatalog.ReportApplicationKind(group.Key.Type) is { } kind)
             {
                 var matches = primaryReports[id].Where(candidate => candidate.Generation == group.Key.Generation
@@ -66,16 +78,14 @@ public static partial class IncidentBuilder
                     .Take(2).ToArray();
                 if (matches.Length == 1)
                 {
-                    foreach (var report in group)
+                    var matchingReports = reports.Where(report => (report.Timestamp - matches[0].Timestamp).Duration() <= ReportWindow);
+                    var firstMatch = matchingReports.First();
+                    foreach (var report in matchingReports.TakeWhile(report => report.Timestamp - firstMatch.Timestamp <= TimelineBurst.MaximumSpan))
                         AddEvidence(matches[0], report, evidence, attached);
-                    continue;
                 }
             }
-
-            var first = group.First();
-            foreach (var repeat in group.Skip(1))
-                AddEvidence(first, repeat, evidence, attached);
         }
+        return repeats;
     }
 
     private static void JoinBootEvidence(EventRecord[] source, Dictionary<string, List<EventRecord>> evidence,

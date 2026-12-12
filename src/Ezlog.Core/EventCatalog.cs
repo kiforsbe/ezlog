@@ -146,20 +146,6 @@ internal static partial class EventCatalog
             }
         }
 
-        if (records.Count > 1 && IsApplicationReport(records[0]))
-        {
-            var first = records[0].Timestamp.ToLocalTime();
-            description += $"{Environment.NewLine}Windows logged this same report {records.Count:N0} times. "
-                + $"First available entry {first:yyyy-MM-dd HH:mm:ss zzz}. The Timeline shows the latest log entry.";
-            return incident with
-            {
-                Records = records,
-                Timestamp = records[^1].Timestamp,
-                RepeatedReportCount = records.Count,
-                Description = description
-            };
-        }
-
         return incident with { Records = records, Description = description };
     }
 
