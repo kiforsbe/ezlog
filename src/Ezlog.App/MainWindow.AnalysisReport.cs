@@ -17,12 +17,59 @@ public sealed partial class MainWindow
     private bool reportHtmlReady;
     private Task? analysisWebViewInitialization;
 
-    private void OpenAnalysisReport(AnalysisReport report) =>
-        NavigateTo(DashboardPage.Analysis, () =>
+    private sealed record AnalysisStatus(string Heading, string Description, bool ShowUsage = false);
+
+    private AnalysisStatus? analysisStatus;
+    private CancellationTokenSource? analysisRequest;
+
+    private void UpdateAnalysisPage()
+    {
+        if (currentPage != DashboardPage.Analysis)
+            return;
+
+        var running = analysisRequest is not null;
+        AnalysisProgress.IsActive = running;
+        var showReport = analysisReport is not null && analysisStatus is null;
+        AnalysisActions.Visibility = AnalysisReportContent.Visibility = showReport ? Visibility.Visible : Visibility.Collapsed;
+        AnalysisStatusPanel.Visibility = showReport ? Visibility.Collapsed : Visibility.Visible;
+        if (showReport)
         {
-            analysisReport = report;
-            AnalysisNavigation.Visibility = Visibility.Visible;
-        });
+            ShowAnalysisReport();
+            return;
+        }
+
+        AnalysisStatusHeading.Text = analysisStatus?.Heading ?? "No diagnostic report yet";
+        AnalysisStatusText.Text = analysisStatus?.Description ??
+            $"Select an event in Timeline or a group in Statistics, then choose {AnalysisActionLabel()}.";
+        AnalysisProgress.Visibility = CancelAnalysisButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        CancelAnalysisButton.IsEnabled = analysisRequest is { IsCancellationRequested: false };
+        PreviousAnalysisButton.Visibility = !running && analysisReport is not null ? Visibility.Visible : Visibility.Collapsed;
+        AnalysisUsageButton.Visibility = !running && analysisStatus is { ShowUsage: true } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetAnalysisStatus(string heading, string description, bool showUsage = false)
+    {
+        analysisStatus = new(heading, description, showUsage);
+        UpdateAnalysisPage();
+    }
+
+    private void CancelAnalysis_Click(object sender, RoutedEventArgs args)
+    {
+        if (analysisRequest is not { IsCancellationRequested: false } request)
+            return;
+
+        request.Cancel();
+        SetAnalysisStatus("Cancelling analysis", "Stopping the current request.");
+    }
+
+    private void PreviousAnalysis_Click(object sender, RoutedEventArgs args)
+    {
+        analysisStatus = null;
+        UpdateAnalysisPage();
+    }
+
+    private async void AnalysisUsage_Click(object sender, RoutedEventArgs args) =>
+        await global::Windows.System.Launcher.LaunchUriAsync(ChatGptUsage);
 
     private sealed class ReportNavigation
     {

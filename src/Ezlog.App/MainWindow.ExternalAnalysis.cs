@@ -12,21 +12,37 @@ public sealed partial class MainWindow
     {
         if (diagnosticDialogActive)
             return;
+        if (analysisRequest is not null)
+        {
+            if (!previewOnly)
+                NavigateTo(DashboardPage.Analysis);
+            return;
+        }
 
-        diagnosticDialogActive = true;
+        var connection = ReadAnalysisConnection();
+        if (!previewOnly && (connection is null ||
+            connection.Kind == DiagnosticConnectionKind.OpenAiApiKey && apiKeyForSession is null))
+        {
+            OpenAnalysisSettings();
+            return;
+        }
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var token = request.Token;
+        if (previewOnly)
+            diagnosticDialogActive = true;
+        else
+        {
+            analysisRequest = request;
+            SetAnalysisStatus("Gathering Windows evidence", "Checking the selected events and related Windows records.");
+            NavigateTo(DashboardPage.Analysis);
+        }
+
         try
         {
-            var token = lifetime.Token;
-            var connection = ReadAnalysisConnection();
-            if (!previewOnly && (connection is null ||
-                connection.Kind == DiagnosticConnectionKind.OpenAiApiKey && apiKeyForSession is null))
-            {
-                OpenAnalysisSettings();
-                return;
-            }
-
             var bundle = await CollectDiagnosticBundleAsync(selected, snapshot, findings, selectionRange, statistics, token);
             var evidence = await Task.Run(() => DiagnosticCloudEvidence.Create(bundle), token);
+            token.ThrowIfCancellationRequested();
             if (previewOnly)
             {
                 await ShowSharingPreviewAsync(bundle, evidence, connection, previewOnly: true);
@@ -38,38 +54,76 @@ public sealed partial class MainWindow
 
             if (evidence.References.Count == 0)
             {
-                await Dialog("No evidence to analyze", Text("This selection has no Windows evidence that can be shared. Its local records are still available in ezlog and in the export.")).ShowAsync();
+                SetAnalysisStatus("No evidence to analyze", "This selection has no Windows evidence that can be shared.");
                 return;
             }
 
             if (!IsSharingApproved(connection))
             {
-                if (!await ShowSharingPreviewAsync(bundle, evidence, connection, previewOnly: false))
-                    return;
-                approvedConnectionForSession = ConsentId(connection);
-                SaveAnalysisConnection(connection);
+                SetAnalysisStatus("Waiting for your approval", "Review the evidence before it is sent to OpenAI.");
+                diagnosticDialogActive = true;
+                try
+                {
+                    if (!await ShowSharingPreviewAsync(bundle, evidence, connection, previewOnly: false))
+                    {
+                        SetAnalysisStatus("Analysis cancelled", "The request was cancelled before it was sent.");
+                        return;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    approvedConnectionForSession = ConsentId(connection);
+                    SaveAnalysisConnection(connection);
+                }
+                finally
+                {
+                    diagnosticDialogActive = false;
+                }
             }
 
-            var result = await RunExternalAnalysisAsync(connection, evidence, token);
-            if (result is not null && !token.IsCancellationRequested)
-                OpenAnalysisReport(AnalysisReport.Create(connection.Model, bundle, evidence.References, result));
+            SetAnalysisStatus("Connecting to OpenAI", "Checking your saved connection.");
+            var credential = connection.Kind == DiagnosticConnectionKind.ChatGptPlan
+                ? await chatGpt.GetAccessTokenAsync(connection.AccountId, token)
+                : apiKeyForSession ?? throw new ChatGptConnectionException("The API key is no longer available. Reconnect in Settings.");
+            token.ThrowIfCancellationRequested();
+            SetAnalysisStatus("Analyzing Windows evidence",
+                $"{connection.Model.DisplayName} is reviewing the evidence and searching online for possible remedies.");
+            var result = await responses.AnalyzeAsync(connection.Kind, credential, connection.Model.Id,
+                evidence.Json, evidence.References, token, connection.Effort, research: true);
+            token.ThrowIfCancellationRequested();
+            SetAnalysisStatus("Preparing the report", "Linking the diagnosis to the original Windows records.");
+            var report = await Task.Run(() => AnalysisReport.Create(connection.Model, bundle, evidence.References, result), token);
+            token.ThrowIfCancellationRequested();
+            analysisReport = report;
+            analysisStatus = null;
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (DiagnosticResponseException error) when (error.Error == DiagnosticResponseError.RateLimited &&
-            ReadAnalysisConnection()?.Kind == DiagnosticConnectionKind.ChatGptPlan && !lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            var usage = Dialog("ChatGPT limit reached", Text(error.Message), "Manage usage");
-            if (await usage.ShowAsync() == ContentDialogResult.Primary)
-                await global::Windows.System.Launcher.LaunchUriAsync(ChatGptUsage);
+            if (!previewOnly && !lifetime.IsCancellationRequested)
+                SetAnalysisStatus("Analysis cancelled", "Select an event or group to start another analysis.");
         }
         catch (Exception error) when (error is ChatGptConnectionException or DiagnosticResponseException)
         {
-            if (!lifetime.IsCancellationRequested)
+            if (lifetime.IsCancellationRequested)
+                return;
+
+            if (previewOnly)
+            {
                 await Dialog("Analysis could not finish", Text(error.Message)).ShowAsync();
+                return;
+            }
+            var limited = error is DiagnosticResponseException { Error: DiagnosticResponseError.RateLimited } &&
+                connection?.Kind == DiagnosticConnectionKind.ChatGptPlan;
+            SetAnalysisStatus(limited ? "ChatGPT limit reached" : "Analysis could not finish", error.Message, showUsage: limited);
         }
         finally
         {
-            diagnosticDialogActive = false;
+            if (previewOnly)
+                diagnosticDialogActive = false;
+            else
+            {
+                analysisRequest = null;
+                if (!lifetime.IsCancellationRequested)
+                    UpdateAnalysisPage();
+            }
         }
     }
 
@@ -120,45 +174,5 @@ public sealed partial class MainWindow
         }
 
         return await confirmation.ShowAsync() == ContentDialogResult.Primary;
-    }
-
-    private async Task<DiagnosticAnalysisResult?> RunExternalAnalysisAsync(AnalysisConnection connection,
-        DiagnosticCloudEvidence evidence, CancellationToken token)
-    {
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Left });
-        body.Children.Add(Text($"{connection.Model.DisplayName} is reviewing the Windows evidence and searching online for possible remedies."));
-        var dialog = Dialog("Analyzing Windows evidence", body);
-        dialog.CloseButtonText = "Cancel";
-        var finished = false;
-        var closed = false;
-        dialog.Closed += (_, _) =>
-        {
-            closed = true;
-            if (!finished)
-                request.Cancel();
-        };
-        var shown = dialog.ShowAsync();
-        try
-        {
-            var credential = connection.Kind == DiagnosticConnectionKind.ChatGptPlan
-                ? await chatGpt.GetAccessTokenAsync(connection.AccountId, request.Token)
-                : apiKeyForSession ?? throw new InvalidOperationException("No API key is configured for this session.");
-            var result = await responses.AnalyzeAsync(connection.Kind, credential, connection.Model.Id,
-                evidence.Json, evidence.References, request.Token, connection.Effort, research: true);
-            return request.IsCancellationRequested ? null : result;
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            finished = true;
-            if (!closed)
-                dialog.Hide();
-            await shown;
-        }
     }
 }

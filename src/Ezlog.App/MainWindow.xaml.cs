@@ -100,7 +100,8 @@ public sealed partial class MainWindow : Window
         TimelinePage.Visibility = page == DashboardPage.Timeline ? Visibility.Visible : Visibility.Collapsed;
         StatisticsPage.Visibility = showingStatistics ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = showingSettings ? Visibility.Visible : Visibility.Collapsed;
-        AnalysisPage.Visibility = AnalysisActions.Visibility = showingAnalysis ? Visibility.Visible : Visibility.Collapsed;
+        AnalysisPage.Visibility = showingAnalysis ? Visibility.Visible : Visibility.Collapsed;
+        AnalysisActions.Visibility = Visibility.Collapsed;
         DashboardFilters.Visibility = DashboardStatus.Visibility = showingSettings || showingAnalysis ? Visibility.Collapsed : Visibility.Visible;
         MarkButton.Visibility = TimelinePage.Visibility;
         SearchBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
@@ -108,7 +109,7 @@ public sealed partial class MainWindow : Window
         {
             PageHeading.Text = "Diagnostic analysis";
             FilterChip.Visibility = CustomRangeText.Visibility = Visibility.Collapsed;
-            ShowAnalysisReport();
+            UpdateAnalysisPage();
             return;
         }
         if (showingSettings)

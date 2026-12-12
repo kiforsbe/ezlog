@@ -20,7 +20,7 @@
                 <NavigationViewItem x:Name="StatisticsNavigation" Content="Statistics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="AnalysisNavigation" Content="Diagnostic report" Visibility="Collapsed">
+                <NavigationViewItem x:Name="AnalysisNavigation" Content="Diagnostic report">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -258,13 +258,30 @@
                     </Grid>
                 </ScrollViewer>
                 <Grid x:Name="AnalysisPage" Grid.Row="1" Visibility="Collapsed" Margin="24,0,24,16">
-                    <WebView2 x:Name="AnalysisBrowser" Visibility="Collapsed"
-                        AutomationProperties.Name="Diagnostic analysis report" />
-                    <ScrollViewer x:Name="AnalysisFallback">
-                        <TextBlock x:Name="AnalysisFallbackText" MaxWidth="820" Padding="8,16"
-                            FontSize="15" TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                            AutomationProperties.LiveSetting="Polite" />
-                    </ScrollViewer>
+                    <Grid x:Name="AnalysisReportContent" Visibility="Collapsed">
+                        <WebView2 x:Name="AnalysisBrowser" Visibility="Collapsed"
+                            AutomationProperties.Name="Diagnostic analysis report" />
+                        <ScrollViewer x:Name="AnalysisFallback">
+                            <TextBlock x:Name="AnalysisFallbackText" MaxWidth="820" Padding="8,16"
+                                FontSize="15" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                AutomationProperties.LiveSetting="Polite" />
+                        </ScrollViewer>
+                    </Grid>
+                    <StackPanel x:Name="AnalysisStatusPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MaxWidth="520" Margin="16" Spacing="12">
+                        <ProgressRing x:Name="AnalysisProgress" Width="28" Height="28" Visibility="Collapsed"
+                            HorizontalAlignment="Left" AutomationProperties.Name="Report generation in progress" />
+                        <TextBlock x:Name="AnalysisStatusHeading" Style="{StaticResource SubtitleTextBlockStyle}"
+                            TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="AnalysisStatusText" TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CancelAnalysisButton" Content="Cancel" Click="CancelAnalysis_Click" Visibility="Collapsed" />
+                            <Button x:Name="PreviousAnalysisButton" Content="Show previous report" Click="PreviousAnalysis_Click"
+                                Visibility="Collapsed" />
+                            <Button x:Name="AnalysisUsageButton" Content="Manage usage" Click="AnalysisUsage_Click" Visibility="Collapsed" />
+                        </StackPanel>
+                    </StackPanel>
                 </Grid>
                 <Grid x:Name="DashboardStatus" Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">

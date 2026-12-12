@@ -72,7 +72,7 @@ public sealed partial class MainWindow
     private async Task ExportDiagnosticPromptAsync(IReadOnlyList<Incident> selected, IReadOnlyList<Incident> snapshot,
         IReadOnlyList<CauseFinding> findings, DateRange selectionRange, StatisticsReport? statistics)
     {
-        if (diagnosticDialogActive)
+        if (diagnosticDialogActive || analysisRequest is not null)
             return;
 
         diagnosticDialogActive = true;
