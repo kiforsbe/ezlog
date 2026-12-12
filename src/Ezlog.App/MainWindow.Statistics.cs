@@ -42,9 +42,11 @@ public sealed partial class MainWindow
         if (group is null)
             return;
 
-        expandedGroups.Add(group.Label);
-        statisticsSelection = new StatisticRowKey(group.Label, entity, false, false);
-        Navigation.SelectedItem = StatisticsNavigation;
+        NavigateTo(DashboardPage.Statistics, () =>
+        {
+            expandedGroups.Add(group.Label);
+            statisticsSelection = new StatisticRowKey(group.Label, entity, false, false);
+        });
     }
 
     private void RefreshStatistics(bool rebuildDetail = true)

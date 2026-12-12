@@ -392,9 +392,9 @@ public sealed partial class MainWindow
 
         syncingControls = true;
         if (selectedTopics is { } topics && !topics.Contains(Categories.Markers))
-            showAllTopics();
+            setTopicFilter(null);
         if (!IncidentSeverityClassifier.Matches(marker, selectedSeverities))
-            showAllSeverities();
+            setSeverityFilter(null);
         syncingControls = false;
 
         pendingTimelineKey = marker.Key;

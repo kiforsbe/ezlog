@@ -30,9 +30,11 @@ public sealed partial class MainWindow
 
     private void ClearFilter_Click(object sender, RoutedEventArgs e)
     {
-        drill = null;
-        ApplyDashboardFilter();
-        ResetTimelinePage();
+        NavigateTo(DashboardPage.Timeline, () =>
+        {
+            drill = null;
+            rowLimit = PageSize;
+        });
     }
 
     private void ApplyDashboardFilter()
@@ -77,26 +79,22 @@ public sealed partial class MainWindow
 
     private void OpenTimeline(DrillFilter filter, string? select = null)
     {
-        ResetTimelineControls();
-        if (filter.Keys is { } keys && (selectedTopics is not null || selectedSeverities is not null))
+        NavigateTo(DashboardPage.Timeline, () =>
         {
-            var linked = incidents.Where(item => keys.Contains(item.Key)).ToArray();
-            syncingControls = true;
-            if (selectedTopics is { } topics && linked.Any(item => !topics.Contains(item.Category)))
-                showAllTopics();
-            if (selectedSeverities is { } severities && linked.Any(item => !IncidentSeverityClassifier.Matches(item, severities)))
-                showAllSeverities();
-            syncingControls = false;
-        }
-        drill = filter;
-        pendingTimelineKey = select;
-        if (showingStatistics)
-            Navigation.SelectedItem = TimelineNavigation;
-        else
-        {
-            ApplyDashboardFilter();
-            RefreshTimeline();
-        }
+            ResetTimelineControls();
+            if (filter.Keys is { } keys && (selectedTopics is not null || selectedSeverities is not null))
+            {
+                var linked = incidents.Where(item => keys.Contains(item.Key)).ToArray();
+                syncingControls = true;
+                if (selectedTopics is { } topics && linked.Any(item => !topics.Contains(item.Category)))
+                    setTopicFilter(null);
+                if (selectedSeverities is { } severities && linked.Any(item => !IncidentSeverityClassifier.Matches(item, severities)))
+                    setSeverityFilter(null);
+                syncingControls = false;
+            }
+            drill = filter;
+            pendingTimelineKey = select;
+        });
     }
 
     private IEnumerable<Incident> TimelineResults()

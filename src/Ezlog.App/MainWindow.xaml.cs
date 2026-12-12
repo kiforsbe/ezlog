@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace Ezlog.App;
@@ -46,10 +47,14 @@ public sealed partial class MainWindow : Window
     {
         this.demoMode = demoMode;
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         AppWindow.Resize(new global::Windows.Graphics.SizeInt32(1240, 810));
         TimelineList.ItemsSource = timelineRows;
         StatisticsList.ItemsSource = statisticRows;
         InitializeEventFilters();
+        WindowRoot.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler(Navigation_PointerPressed), handledEventsToo: true);
         RangeBox.SelectedIndex = acceptedRangeIndex;
         Navigation.SelectedItem = TimelineNavigation;
         Closed += (_, _) => StopCollection();
@@ -70,8 +75,21 @@ public sealed partial class MainWindow : Window
         if (!ready)
             return;
 
-        showingSettings = args.IsSettingsSelected;
-        showingStatistics = ReferenceEquals(args.SelectedItem, StatisticsNavigation);
+        NavigateTo(args.IsSettingsSelected ? DashboardPage.Settings :
+            ReferenceEquals(args.SelectedItem, StatisticsNavigation) ? DashboardPage.Statistics : DashboardPage.Timeline);
+    }
+
+    private void ShowPage(DashboardPage page)
+    {
+        currentPage = page;
+        showingSettings = page == DashboardPage.Settings;
+        showingStatistics = page == DashboardPage.Statistics;
+        Navigation.SelectedItem = page switch
+        {
+            DashboardPage.Statistics => StatisticsNavigation,
+            DashboardPage.Settings => Navigation.SettingsItem,
+            _ => TimelineNavigation
+        };
         TimelinePage.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
         StatisticsPage.Visibility = showingStatistics ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = showingSettings ? Visibility.Visible : Visibility.Collapsed;

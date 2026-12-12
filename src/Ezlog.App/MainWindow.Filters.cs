@@ -9,8 +9,8 @@ public sealed partial class MainWindow
 {
     private IReadOnlySet<string>? selectedTopics;
     private IReadOnlySet<IncidentSeverity>? selectedSeverities;
-    private Action showAllTopics = null!;
-    private Action showAllSeverities = null!;
+    private Action<IReadOnlySet<string>?> setTopicFilter = null!;
+    private Action<IReadOnlySet<IncidentSeverity>?> setSeverityFilter = null!;
 
     private bool MatchesEventFilters(Incident incident) =>
         (selectedTopics is null || selectedTopics.Contains(incident.Category)) &&
@@ -18,14 +18,14 @@ public sealed partial class MainWindow
 
     private void InitializeEventFilters()
     {
-        showAllTopics = BuildFilter(TopicBox, "Topics", "All topics", Topics.Select(topic => (topic.Category, topic.Label)),
+        setTopicFilter = BuildFilter(TopicBox, "Topics", "All topics", Topics.Select(topic => (topic.Category, topic.Label)),
             values => selectedTopics = values);
-        showAllSeverities = BuildFilter(SeverityBox, "Severity", "All severities",
+        setSeverityFilter = BuildFilter(SeverityBox, "Severity", "All severities",
             Enum.GetValues<IncidentSeverity>().Reverse().Select(severity => (severity, severity.ToString())),
             values => selectedSeverities = values);
     }
 
-    private Action BuildFilter<T>(DropDownButton button, string name, string allLabel,
+    private Action<IReadOnlySet<T>?> BuildFilter<T>(DropDownButton button, string name, string allLabel,
         IEnumerable<(T Value, string Label)> options, Action<IReadOnlySet<T>?> setSelection) where T : notnull
     {
         var choices = new StackPanel();
@@ -60,11 +60,11 @@ public sealed partial class MainWindow
             }
         }
 
-        void SetAll(bool value)
+        void SetSelection(IReadOnlySet<T>? selection)
         {
             updating = true;
             foreach (var item in items)
-                item.Box.IsChecked = value;
+                item.Box.IsChecked = selection is null || selection.Contains(item.Value);
             updating = false;
             PublishSelection();
         }
@@ -75,10 +75,10 @@ public sealed partial class MainWindow
             item.Box.Unchecked += (_, _) => PublishSelection();
             choices.Children.Add(item.Box);
         }
-        all.Click += (_, _) => SetAll(true);
-        clear.Click += (_, _) => SetAll(false);
+        all.Click += (_, _) => SetSelection(null);
+        clear.Click += (_, _) => SetSelection(new HashSet<T>());
         done.Click += (_, _) => flyout.Hide();
         PublishSelection();
-        return () => SetAll(true);
+        return SetSelection;
     }
 }

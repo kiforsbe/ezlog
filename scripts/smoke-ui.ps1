@@ -47,6 +47,12 @@ function Find-Control([string] $name, [switch] $Regex) {
     }
 }
 
+function Find-ControlById([string] $id) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+    return $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
 function Select-Control($element) {
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     for ($i = 0; $null -ne $element -and $i -lt 6; $i++) {
@@ -158,7 +164,7 @@ public static class EzlogPickerSmoke {
             }
         }
         finally { $zip.Dispose() }
-        Select-Control (Wait-For 'the saved archive confirmation' { Find-Control 'Close' })
+        Select-Control (Wait-For 'the saved archive confirmation' { Find-ControlById 'CloseButton' })
         $null = Wait-For 'the saved archive confirmation to close' { if (!(Find-Control 'Diagnostic export saved')) { $true } }
         Write-Output "Native ZIP verification passed for $expectedCount selected $expectedKind incident(s) and the cited Windows record."
     }
@@ -230,7 +236,11 @@ try {
     $null = Wait-For 'the OpenAI Settings page' { Find-Control 'OpenAI analysis' }
     $null = Wait-For 'the reasoning effort selector' { Find-Control 'Reasoning effort' }
     $null = Wait-For 'the save settings action' { Find-Control 'Save analysis settings' }
-    Select-Control (Wait-For 'return to Timeline from Settings' { Find-Control 'Timeline' })
+    Select-Control (Wait-For 'the enabled title-bar Back button' {
+        $back = Find-ControlById 'PART_BackButton'
+        if ($back -and $back.Current.IsEnabled) { $back }
+    })
+    $null = Wait-For 'the selected disk event restored after Back' { Find-Control 'disk.*153' -Regex }
     $null = Wait-For 'the incident export preview' {
         $preview = Find-Control '^1 selected incident \u00B7 \d+ evidence records?$' -Regex
         if ($preview) { return $preview }
@@ -256,7 +266,7 @@ try {
     Select-Control (Wait-For 'analysis options' { Find-Control 'Analysis options' })
     Select-Control (Wait-For 'preview shared evidence' { Find-Control 'Preview shared evidence' })
     $null = Wait-For 'the review for the selected series' { Find-Control '^7 selected incidents \u00B7 \d+ evidence records? to share$' -Regex }
-    Select-Control (Wait-For 'close sharing review' { Find-Control 'Close' })
+    Select-Control (Wait-For 'close sharing review' { Find-ControlById 'CloseButton' })
     $null = Wait-For 'sharing review to close' { if (!(Find-Control 'Review shared evidence')) { $true } }
     $null = Wait-For 'the series export preview' {
         $preview = Find-Control '^7 selected incidents \u00B7 \d+ evidence records?$' -Regex
@@ -280,7 +290,7 @@ try {
     $null = Wait-For 'automatically detected symptoms in Timeline' { Find-Control 'Symptoms Windows recorded' }
     $null = Wait-For 'the recorded failure section in Timeline' { Find-Control 'What Windows established' }
     $null = Wait-For 'the crash mechanism in Timeline' { Find-Control 'Invalid memory access' }
-    Select-Control (Wait-For 'Statistics navigation on return' { Find-Control 'Statistics' })
+    Select-Control (Wait-For 'Back from the Timeline drill-down' { Find-ControlById 'PART_BackButton' })
     $null = Wait-For 'the retained synthesis selection' { Find-Control '^7 (events|crashes) across ' -Regex }
     $null = Wait-For 'the recorded crash mechanism in Statistics' { Find-Control 'Invalid memory access' }
     $null = Wait-For 'the recurring fault in Statistics' { Find-Control 'Recurring fault in render.dll' }
