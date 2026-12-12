@@ -66,9 +66,9 @@ public sealed class DiagnosticBundle
                     (item.Records.Any(EventCatalog.IsBootBoundary) ? IsNearby(targetTimes, item.Timestamp) :
                         timesByBoot.TryGetValue(Boot(item.Timestamp), out var times) && IsNearby(times, item.Timestamp)))))
             .DistinctBy(item => item.Key).OrderBy(item => item.Timestamp).ToArray();
-        var incidentRecords = targets.Concat(neighbors).SelectMany(item => item.Records).ToArray();
-        var records = incidentRecords.Concat(findings.SelectMany(item => item.EvidenceRecords ?? []))
-            .Concat(incidentRecords.SelectMany(record => record.GraphicsEvidence?.Records ?? []))
+        var linkedRecords = targets.Concat(neighbors).SelectMany(item => item.Records)
+            .Concat(findings.SelectMany(item => item.EvidenceRecords ?? [])).ToArray();
+        var records = linkedRecords.Concat(linkedRecords.SelectMany(record => record.GraphicsEvidence?.Records ?? []))
             .DistinctBy(record => record.Key).OrderBy(record => record.Timestamp).ThenBy(record => record.Key, StringComparer.Ordinal)
             .Select(record => new DiagnosticRecord(ReferenceTo(record), record)).ToArray();
         return new DiagnosticBundle
@@ -101,14 +101,17 @@ public sealed class DiagnosticBundle
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
             .Select((group, index) => (Channel: group.Key, Path: $"logs/{index + 1:D3}.json", Records: group.ToArray()))
             .ToArray();
+        var evidenceIndex = sources.SelectMany(source => source.Records.Select(item => (item.Reference, source.Path)))
+            .ToDictionary(item => item.Reference, item => item.Path, StringComparer.Ordinal);
         using (var prompt = new StreamWriter(archive.CreateEntry("prompt.md").Open()))
         {
             prompt.WriteLine("# Analyze this ezlog diagnostic bundle");
             prompt.WriteLine();
             prompt.WriteLine(AnalysisInstructions);
             prompt.WriteLine();
-            prompt.WriteLine("Read `manifest.json` for the selection, source coverage, and the paths of its evidence files. " +
-                "Use the referenced files under `logs/`. Each record can be found by its evidence ID, Windows channel, and record number.");
+            prompt.WriteLine("Read `manifest.json` for the selection and source coverage. " +
+                "For every cited evidence ID, look it up in `evidenceIndex`, open the listed log file, and find the entry with the same `reference`. " +
+                "Use that entry's Windows channel, record number, timestamp and original contents to verify the citation.");
             prompt.WriteLine("If the manifest lists CBS excerpts or original artifacts, use their linked evidence IDs to match them to the Windows records.");
         }
 
@@ -147,6 +150,7 @@ public sealed class DiagnosticBundle
                 },
                 Logs = sources.Select(source => new { source.Channel, source.Path, Count = source.Records.Length,
                     WithoutXml = source.Records.Count(item => item.Record.Xml is null) }),
+                EvidenceIndex = evidenceIndex,
                 CbsExcerpts = cbs.Length > 0 ? "logs/cbs.txt" : null,
                 SupplementalSources = new
                 {
@@ -185,7 +189,7 @@ public sealed class DiagnosticBundle
                     record.Timestamp, record.Generation, record.Fields, record.Message, record.Xml, record.WerEvidence,
                     Servicing = record.ServicingEvidence is { } servicing ? new { servicing.Timestamp, servicing.Session, servicing.ErrorCode, servicing.Component } : null,
                     Graphics = record.GraphicsEvidence is { } graphics ? new { graphics.CaptureHint, graphics.Limitation, graphics.Dump,
-                        Evidence = graphics.Records.Select(ReferenceTo) } : null
+                        Evidence = graphics.Records.Select(ReferenceTo).Where(evidenceIndex.ContainsKey) } : null
                 }, ArchiveJson);
             }
             json.WriteEndArray();
