@@ -37,7 +37,7 @@ internal static class DiagnosticBundleChecks
             Event(afterReboot), Event(reboot, Categories.Power) };
         var selection = new DateRange(now.AddHours(-1), now.AddHours(2));
         var finding = new CauseFinding("Related", CauseBasis.Corroborated, null, "Matched capture evidence", 1,
-            [target.Key], []) { EvidenceRecords = [historical, near] };
+            [target.Key], [near.Key]) { EvidenceRecords = [historical, primary] };
         var coverage = new[] { new SourceCoverage("Application", now.AddDays(-1), null),
             new SourceCoverage("Print/Operational", null, "Channel disabled") };
         var bundle = DiagnosticBundle.Create([target, second], nearby, [finding], selection,
@@ -70,6 +70,11 @@ internal static class DiagnosticBundleChecks
             archive.GetEntry("originals/001.dmp")?.Length == 3 && archive.Entries.Count(item => item.FullName.StartsWith("originals/")) == 1,
             "available opted-in artifacts are exported and inaccessible or out-of-scope originals are omitted");
         using var manifestJson = JsonDocument.Parse(manifest);
+        var cited = manifestJson.RootElement.GetProperty("analysis")[0].GetProperty("evidence").EnumerateArray()
+            .Select(item => item.GetString()).ToArray();
+        Check(cited.SequenceEqual(bundle.Records.Where(item => item.Record == primary || item.Record == near || item.Record == historical)
+            .OrderBy(item => item.Record == historical).ThenBy(item => item.Record.Timestamp).Select(item => item.Reference)),
+            "the finding cites its selected record, related Windows record and matched supplemental evidence once");
         var unmatched = bundle.Records.Single(item => item.Record == later).Reference;
         var supplements = manifestJson.RootElement.GetProperty("supplementalSources");
         Check(supplements.GetProperty("servicing").GetProperty("reportsWithoutExcerpt")[0].GetString() == unmatched &&

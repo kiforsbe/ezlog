@@ -109,6 +109,7 @@ public sealed class DiagnosticBundle
             prompt.WriteLine();
             prompt.WriteLine("Read `manifest.json` for the selection, source coverage, and the paths of its evidence files. " +
                 "Use the referenced files under `logs/`. Each record can be found by its evidence ID, Windows channel, and record number.");
+            prompt.WriteLine("If the manifest lists CBS excerpts or original artifacts, use their linked evidence IDs to match them to the Windows records.");
         }
 
         var cbs = Records.Where(item => item.Record.ServicingEvidence is { Excerpts.Count: > 0 }).ToArray();
@@ -133,7 +134,8 @@ public sealed class DiagnosticBundle
                     item.Title, Basis = item.Basis.ToString(), Role = item.Role.ToString(),
                     Support = item.Role == FindingRole.PossibleCause ? DiagnosticAssessment.SupportFor(item).ToString() : null,
                     item.Explanation, item.AffectedCount,
-                    Evidence = item.IncidentKeys.Where(incidentsByKey.ContainsKey).SelectMany(key => incidentsByKey[key].Records)
+                    Evidence = item.IncidentKeys.Concat(item.ContextKeys).Where(incidentsByKey.ContainsKey)
+                        .SelectMany(key => incidentsByKey[key].Records)
                         .Concat(item.EvidenceRecords ?? []).Select(ReferenceTo).Distinct()
                 }),
                 Statistics = Statistics is null ? null : new

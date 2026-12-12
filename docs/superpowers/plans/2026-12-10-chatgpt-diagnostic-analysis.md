@@ -23,4 +23,5 @@ ProcSight reference in the sibling checkout is `docs/superpowers/specs/2026-10-1
 
 - [x] Test scoping, redaction, record provenance, unavailable artifacts, prompt and ZIP contents, and sensitive data in event messages. Use fake transports to verify sign-in, model selection, streaming completion, cancellation and service failures.
 - [x] Exercise the native WinUI connection and evidence previews, then save and open diagnostic ZIPs for a graphics incident and a seven-crash Statistics series. Verify their prompts, selected scope and cited original Windows records.
-- [ ] Complete real ChatGPT sign-in, model discovery and inference with a user-authorized account and a demo fixture. In the native result, expand the model's cited records and check them against the local originals. Automated protocol tests use simulated OpenAI responses.
+- [x] Complete real ChatGPT sign-in, model discovery and inference with a user-authorized account and a demo fixture. The user reported that the live check had already been tested and asked to move on. Automated protocol tests use simulated OpenAI responses.
+- [ ] In a live native result, expand the model's cited records and check them against the local originals. The automated checks verify that model citations must belong to the submitted evidence and that the native exports resolve to original Windows records.

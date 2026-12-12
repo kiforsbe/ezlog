@@ -65,11 +65,19 @@ function Select-Control($element) {
 }
 
 function Set-EventFilter([string] $filter, [string[]] $choices = @(), [switch] $All) {
-    $picker = Wait-For "the $filter filter" { Find-Control $filter }
-    $picker.SetFocus()
-    $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     $action = if ($All) { 'Select all' } else { 'Clear all' }
-    Select-Control (Wait-For "$action in $filter" { Find-Control $action })
+    Select-Control (Wait-For "$action in $filter" {
+        $actionButton = Find-Control $action
+        if ($actionButton) { return $actionButton }
+        $picker = Find-Control $filter
+        if ($picker -and $picker.Current.IsEnabled) {
+            $expand = $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+                $picker.SetFocus()
+                $expand.Expand()
+            }
+        }
+    })
     foreach ($choice in $choices) {
         $check = Wait-For "the $choice checkbox" {
             $condition = [System.Windows.Automation.AndCondition]::new(
@@ -143,7 +151,9 @@ public static class EzlogPickerSmoke {
             $source = $manifest.logs | Where-Object channel -eq $channel | Select-Object -First 1
             $reader = [System.IO.StreamReader]::new($zip.GetEntry($source.path).Open())
             try { $records = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($null -eq $promptEntry -or $promptEntry.Length -eq 0 -or !($records | Where-Object { $_.reference -eq $reference -and $_.id -eq $expectedId })) {
+            $reader = [System.IO.StreamReader]::new($promptEntry.Open())
+            try { $prompt = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if (!$prompt.Contains('manifest.json') -or !($records | Where-Object { $_.reference -eq $reference -and $_.id -eq $expectedId })) {
                 throw 'The extracted prompt or cited original Windows record is missing.'
             }
         }

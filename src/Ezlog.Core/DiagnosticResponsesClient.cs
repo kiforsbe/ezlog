@@ -97,7 +97,9 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
                 Use only the submitted evidence and quote its exact E- references. Every ranked cause needs at least one
                 supporting reference. Return at most six causes and eight checks. When evidence cannot support ranking,
                 set insufficientEvidence to true, leave rankedCauses empty, and explain what is missing. In the other case
-                set insufficientEvidence to false. Use plain text in each string. Limit each explanation to a short paragraph.
+                set insufficientEvidence to false. Use an empty seriesPattern for a single occurrence and an empty
+                conflictingEvidence when there is none. Provide at least one next check to clarify the diagnosis or identify
+                evidence to collect. Use plain text in each string. Limit each explanation to a short paragraph.
                 Only recommend checks a person can choose to perform. Never instruct the app to run commands or tools.
                 """
         };
@@ -452,9 +454,9 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
         using var json = JsonDocument.Parse(output);
         var result = json.RootElement;
         var observed = ReadText(result.GetProperty("observed"), 3000, evidence);
-        var conflicts = ReadText(result.GetProperty("conflictingEvidence"), 3000, evidence);
+        var conflicts = ReadText(result.GetProperty("conflictingEvidence"), 3000, evidence, allowEmpty: true);
         var uncertainty = ReadText(result.GetProperty("uncertainty"), 3000, evidence);
-        var series = ReadText(result.GetProperty("seriesPattern"), 3000, evidence);
+        var series = ReadText(result.GetProperty("seriesPattern"), 3000, evidence, allowEmpty: true);
         var insufficient = result.GetProperty("insufficientEvidence").GetBoolean();
         var causes = result.GetProperty("rankedCauses");
         var checks = result.GetProperty("nextChecks");
@@ -479,10 +481,10 @@ public sealed partial class DiagnosticResponsesClient(HttpClient? http = null, T
             Array.AsReadOnly(checks.EnumerateArray().Select(check => ReadText(check, 800, evidence)).ToArray()), series, insufficient);
     }
 
-    private static string ReadText(JsonElement value, int limit, IReadOnlySet<string> evidence)
+    private static string ReadText(JsonElement value, int limit, IReadOnlySet<string> evidence, bool allowEmpty = false)
     {
         var result = value.GetString();
-        if (string.IsNullOrWhiteSpace(result) || result.Length > limit ||
+        if (result is null || (!allowEmpty && string.IsNullOrWhiteSpace(result)) || result.Length > limit ||
             EvidenceReference().Matches(result).Any(match => !evidence.Contains(match.Value)))
             throw InvalidResult();
         return result.Trim();

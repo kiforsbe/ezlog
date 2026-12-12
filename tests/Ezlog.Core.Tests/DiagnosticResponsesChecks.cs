@@ -44,6 +44,12 @@ internal static class DiagnosticResponsesChecks
         }
 
         var output = Report(Evidence);
+        using (var singleIncident = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(Report(Evidence, includePattern: false)))))))
+        {
+            var result = await Analyze(new DiagnosticResponsesClient(singleIncident));
+            Check(result.SeriesPattern == "" && result.ConflictingEvidence == "" && result.RankedCauses.Count == 1,
+                "an incident with no series or conflicting evidence still shows its record-backed cause");
+        }
         foreach (var mediaType in new string?[] { null, "application/octet-stream", "text/plain" })
         {
             var streamed = Sse(Delta(output) + Completed());
@@ -170,17 +176,17 @@ internal static class DiagnosticResponsesChecks
         }
     }
 
-    private static string Report(string? reference) => JsonSerializer.Serialize(new
+    private static string Report(string? reference, bool includePattern = true) => JsonSerializer.Serialize(new
     {
         observed = "Windows recorded a test event.",
         rankedCauses = reference is null ? [] : new[]
         {
             new { title = "Possible driver timeout", explanation = "The supporting event describes the timeout.", evidenceReferences = new[] { reference } }
         },
-        conflictingEvidence = "None recorded.",
+        conflictingEvidence = includePattern ? "None recorded." : "",
         uncertainty = "The initiating component is unknown.",
         nextChecks = new[] { "A concrete check" },
-        seriesPattern = "One occurrence.",
+        seriesPattern = includePattern ? "One occurrence." : "",
         insufficientEvidence = reference is null
     });
 
