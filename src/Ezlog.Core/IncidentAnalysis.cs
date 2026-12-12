@@ -23,9 +23,12 @@ public sealed record CauseFinding(string Title, CauseBasis Basis, SymptomArea? A
     IReadOnlyList<string> IncidentKeys, IReadOnlyList<string> ContextKeys)
 {
     public IReadOnlyList<EventRecord>? EvidenceRecords { get; init; }
+    public IReadOnlyList<CauseDetail> Details { get; init; } = [];
     public FindingRole Role { get; init; }
     public FindingSupport MaximumSupport { get; init; } = FindingSupport.Strong;
 }
+
+public sealed record CauseDetail(string Label, string Value, int AffectedCount);
 
 public static partial class IncidentAnalysis
 {
@@ -83,6 +86,11 @@ public static partial class IncidentAnalysis
             {
                 Role = group.Key.Role,
                 MaximumSupport = group.Key.MaximumSupport,
+                Details = group.SelectMany(item => (item.Details ?? []).Distinct()
+                        .Select(detail => (Detail: detail, item.TargetKey)))
+                    .GroupBy(item => item.Detail)
+                    .Select(items => new CauseDetail(items.Key.Label, items.Key.Value,
+                        items.Select(item => item.TargetKey).Distinct().Count())).ToArray(),
                 EvidenceRecords = group.SelectMany(item => item.EvidenceRecords ?? []).DistinctBy(record => record.Key)
                     .OrderBy(record => record.Timestamp).ToArray()
             })
@@ -135,9 +143,9 @@ public static partial class IncidentAnalysis
             "App crash" when GraphicsAppError(primary) == "887A0020" =>
                 ("Internal graphics driver error", "The app's crash records DXGI_ERROR_DRIVER_INTERNAL_ERROR. DirectX reported an internal driver error.", failure),
             "Store deployment failed" when IsCode(reportCode, "80073D02") =>
-                ("App files were in use", "Store deployment reported 0x80073D02. The package could not be changed while its files or resources were in use.", cause),
+                (EventCatalog.AppxInUseTitle, "The Store report gives error 0x80073D02. It does not identify a file or the app using it.", cause),
             "Update failed" when IsCode(EventCatalog.Field(primary, "errorCode"), "80073D02") =>
-                ("App files were in use", "Windows Update reported 0x80073D02. The update could not change the app package while its files or resources were in use.", cause),
+                (EventCatalog.AppxInUseTitle, "Windows Update recorded error 0x80073D02. Its record does not identify a file or the app using it.", cause),
             "Windows servicing failed" when EventCatalog.Field(primary, "P2")?.Contains("0x800F0915", StringComparison.OrdinalIgnoreCase) == true &&
                 target.Records.Any(record => record.ServicingEvidence is not null) =>
                 ("Required repair files were unavailable", "The matching Windows Component-Based Servicing session also reported that it could not find the repair content. The session and package details are shown when recorded.", cause),
@@ -227,5 +235,6 @@ public static partial class IncidentAnalysis
 
     private sealed record Observation(string Title, CauseBasis Basis, SymptomArea? Area, string Explanation, string TargetKey,
         IReadOnlyList<string> ContextKeys, IReadOnlyList<EventRecord>? EvidenceRecords = null,
-        FindingRole Role = FindingRole.PossibleCause, FindingSupport MaximumSupport = FindingSupport.Strong);
+        FindingRole Role = FindingRole.PossibleCause, FindingSupport MaximumSupport = FindingSupport.Strong,
+        IReadOnlyList<(string Label, string Value)>? Details = null);
 }

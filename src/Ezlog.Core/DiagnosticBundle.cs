@@ -157,7 +157,7 @@ public sealed class DiagnosticBundle
                 {
                     item.Title, Basis = item.Basis.ToString(), Role = item.Role.ToString(),
                     Support = item.Role == FindingRole.PossibleCause ? DiagnosticAssessment.SupportFor(item).ToString() : null,
-                    item.Explanation, item.AffectedCount,
+                    item.Explanation, item.AffectedCount, item.Details,
                     Evidence = item.IncidentKeys.Concat(item.ContextKeys).Where(incidentsByKey.ContainsKey)
                         .SelectMany(key => incidentsByKey[key].Records)
                         .Concat(item.EvidenceRecords ?? []).Select(ReferenceTo).Distinct()

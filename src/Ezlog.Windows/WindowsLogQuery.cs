@@ -33,7 +33,7 @@ internal sealed record WindowsLogQuery(string Channel, params WindowsLogQuery.Pr
         new("Microsoft-Windows-Dhcp-Client/Admin", new Provider("Microsoft-Windows-Dhcp-Client", 1001)),
         new("Microsoft-Windows-NCSI/Operational", new Provider("Microsoft-Windows-NCSI", 4042)),
         new("Microsoft-Windows-WindowsUpdateClient/Operational", new Provider("Microsoft-Windows-WindowsUpdateClient", 19, 20, 43)),
-        new("Microsoft-Windows-AppXDeploymentServer/Operational", new Provider("Microsoft-Windows-AppXDeployment-Server", 401, 404)),
+        new("Microsoft-Windows-AppXDeploymentServer/Operational", new Provider("Microsoft-Windows-AppXDeployment-Server", 401, 404, 419, 605, 664, 7017, 7018)),
         new("Microsoft-Windows-Kernel-PnP/Configuration", new Provider("Microsoft-Windows-Kernel-PnP", 400, 410, 411, 420, 430)),
         new("Microsoft-Windows-DeviceSetupManager/Admin", new Provider("Microsoft-Windows-DeviceSetupManager", 160)),
         new("Microsoft-Windows-StorageSpaces-Driver/Operational", new Provider("Microsoft-Windows-StorageSpaces-Driver", 207)),

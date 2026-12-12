@@ -20,10 +20,15 @@ internal sealed class WindowsPackageLabels
             identity = PackageLabels.StorePackageName(updateTitle.Trim());
         }
         else if (record.Provider.Equals("Microsoft-Windows-AppXDeployment-Server", StringComparison.OrdinalIgnoreCase) &&
-            record.Fields.TryGetValue("PackageFullName", out var fullName))
+            record.Fields.TryGetValue(record.Id switch
+            {
+                419 => "filename",
+                664 => "PackageMoniker",
+                _ => "PackageFullName"
+            }, out var fullName))
         {
             var parts = fullName.Trim().Split('_');
-            if (parts.Length == 5)
+            if (parts.Length == 5 && !parts[0].Any(char.IsWhiteSpace) && !parts[^1].Any(char.IsWhiteSpace))
                 identity = $"{parts[0]}_{parts[^1]}";
         }
         if (identity is null)

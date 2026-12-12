@@ -28,7 +28,7 @@ public static partial class IncidentBuilder
         JoinNetworkDeviceEvidence(source, evidence, attached);
         JoinPrintAndProtectionEvidence(source, evidence, attached);
 
-        return source.Where(record => !attached.Contains(record.Key))
+        return source.Where(record => !attached.Contains(record.Key) && !EventCatalog.IsAppxUsageDiagnostic(record))
             .Select(record =>
             {
                 var incident = EventCatalog.Interpret(record);

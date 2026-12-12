@@ -7,11 +7,29 @@ internal static partial class EventCatalog
 {
     internal const string AppxLog = "Microsoft-Windows-AppXDeploymentServer/Operational";
     internal const string AppxFailureKind = "App package deployment failed";
+    internal const string AppxInUseTitle = "An app package was in use";
     internal const string RuntimeFailureKind = ".NET app failure";
 
     internal static bool IsAppxFailure(EventRecord record) =>
-        Equal(record.Channel, AppxLog) && Equal(record.Provider, "Microsoft-Windows-AppXDeployment-Server")
-        && record.Version == 0 && record.Id is 401 or 404;
+        IsAppxRecord(record) && record.Id is 401 or 404;
+
+    internal static bool IsAppxUsageDiagnostic(EventRecord record) =>
+        IsAppxRecord(record) && record.Id is 419 or 605 or 664 or 7017 or 7018;
+
+    internal static bool IsAppxUsageEvidence(EventRecord record) => IsAppxUsageDiagnostic(record) && record.Id switch
+    {
+        419 or 664 => HexCode(Field(record, "Error")) == "0x80073D02",
+        605 => HexCode(Field(record, "ErrorCode")) == "0x80073D02"
+            && Field(record, "FailedDeploymentState") == "DynamicDependenciesInUse",
+        7017 or 7018 => Field(record, "FileName") is not null,
+        _ => false
+    };
+
+    private static bool IsAppxRecord(EventRecord record) => record.Version == 0 &&
+        Equal(record.Channel, AppxLog) && Equal(record.Provider, "Microsoft-Windows-AppXDeployment-Server");
+
+    internal static Guid? AppxActivity(EventRecord record) =>
+        Guid.TryParse(Field(record, "SystemActivityId"), out var activity) && activity != Guid.Empty ? activity : null;
 
     private static bool IsRuntimeFailure(EventRecord record) =>
         Equal(record.Channel, "Application") && Equal(record.Provider, ".NET Runtime")
@@ -61,7 +79,7 @@ internal static partial class EventCatalog
     }
 
     internal static (Guid Activity, string Package, string Code)? AppxJoinKey(EventRecord record) =>
-        IsAppxFailure(record) && Guid.TryParse(Field(record, "SystemActivityId"), out var activity) && activity != Guid.Empty &&
+        IsAppxFailure(record) && AppxActivity(record) is { } activity &&
         Field(record, "PackageFullName") is { Length: > 0 } package && HexCode(Field(record, "ErrorCode")) is { } code
             ? (activity, package.ToUpperInvariant(), code)
             : null;
@@ -83,7 +101,7 @@ internal static partial class EventCatalog
 
         return code switch
         {
-            "0x80073D02" => ("App files were in use", "Windows reported that files or other resources were in use while it tried to change the app package."),
+            "0x80073D02" => (AppxInUseTitle, "Windows blocked the deployment because an app package or a resource it uses was still in use."),
             "0x80073CF0" => ("Windows could not open the package", "App deployment could not open the package file. The deployment detail may identify the file or explain the access failure."),
             "0x80073CF3" => ("Package validation failed", "Windows reported a dependency, conflict, or validation problem. The deployment detail may identify the unmet requirement."),
             "0x80073CF4" => ("Too little space to deploy the package", "App deployment reported insufficient disk space."),

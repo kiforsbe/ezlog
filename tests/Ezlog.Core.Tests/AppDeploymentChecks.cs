@@ -53,7 +53,36 @@ internal static class AppDeploymentChecks
         Expect(incidents.Count == 2 && incidents.Single(item => item.Key == appx.Key).Records.Count == 2,
             "Pair only matching AppX activity, package and status");
         Expect(IncidentAnalysis.Analyze(incidents, [incidents.Single(item => item.Key == appx.Key)], range)
-            .Any(item => item.Title == "App files were in use"), "Explain the exact package failure");
+            .Any(item => item.Title == "An app package was in use"), "Explain the exact package failure");
+
+        EventRecord Usage(int id, int recordId, Dictionary<string, string> fields) => appx with
+        {
+            Id = id, RecordId = recordId, Timestamp = current.AddSeconds(-2),
+            Fields = new Dictionary<string, string>(fields) { ["SystemActivityId"] = appx.Fields["SystemActivityId"] }
+        };
+        var blockingApp = Usage(419, 4, new()
+        {
+            ["filename"] = "Microsoft.DesktopAppInstaller_1.30.309.0_x64__8wekyb3d8bbwe", ["Error"] = "0x80073D02"
+        });
+        var heldFile = Usage(7018, 5, new()
+        {
+            ["ProcessingPackageFullName"] = appx.Fields["PackageFullName"],
+            ["FileName"] = @"C:\Program Files\Example\framework.dll", ["ExecutableName"] = "Editor.exe", ["ProcessId"] = "83"
+        });
+        var unrelated = heldFile with { RecordId = 6, Generation = "fresh" };
+        var withDetails = IncidentBuilder.Build([appx, related, blockingApp, heldFile, unrelated]);
+        var finding = IncidentAnalysis.Analyze(withDetails, withDetails, range).Single();
+        Expect(withDetails.Count == 1 && finding.EvidenceRecords!.Any(record => record.Key == heldFile.Key) &&
+            !finding.EvidenceRecords!.Any(record => record.Key == unrelated.Key) &&
+            finding.Details.Any(detail => detail.Label == "App Windows asked to close" && detail.Value == "App Installer") &&
+            finding.Details.Any(detail => detail.Label == "File in use" && detail.Value.Contains("framework.dll · Held by Editor.exe (PID 83)")),
+            "Report exact file and app evidence from the same deployment, excluding another log generation");
+        var missingFile = IncidentBuilder.Build([appx, blockingApp, other]);
+        var ambiguous = IncidentAnalysis.Analyze(missingFile, missingFile, range).Single();
+        Expect(ambiguous.AffectedCount == 2 && ambiguous.Details.Any(detail =>
+                detail.Label == "Exact file" && detail.AffectedCount == 2) &&
+            !ambiguous.Details.Any(detail => detail.Label == "App Windows asked to close"),
+            "Show missing file evidence per occurrence and do not assign an ambiguous blocking app");
 
         var friendlyDeployment = IncidentBuilder.Build([appx with { InstalledPackageDisplayName = "Example Editor" }]).Single();
         Expect(friendlyDeployment.Title == "App package deployment failed · Example Editor" &&

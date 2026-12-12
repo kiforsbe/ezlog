@@ -371,7 +371,7 @@ public sealed partial class DiagnosticCloudEvidence
         "Possible system memory pressure" or "Windows recorded system commit pressure" => "Pressure on system committed memory",
         "Committed memory kept increasing" => "Increasing commit across the same process instance",
         "Required repair files were unavailable" => "Missing Windows repair content",
-        "App files were in use" => "App deployment blocked by files in use",
+        EventCatalog.AppxInUseTitle => "App deployment blocked by a resource in use",
         "The storage device was unreachable" => "Storage path unreachable",
         "The storage operation timed out" => "Storage operation timed out",
         "Invalid memory access" or "A required file could not be found" or "A required folder could not be found"

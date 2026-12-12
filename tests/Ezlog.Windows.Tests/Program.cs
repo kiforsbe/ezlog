@@ -124,6 +124,10 @@ var incidents = IncidentBuilder.Build(page.Records);
 DiagnosticExportChecks.VerifyOriginalWindowsRecord(incidents, page.Coverage, range);
 var appx = incidents.Where(incident => incident.Kind == "App package deployment failed").ToArray();
 Console.WriteLine($"App package history found {appx.Length} failures, including {appx.Count(incident => incident.Records.Count > 1)} paired records.");
+var appxFindings = IncidentAnalysis.Analyze(appx, appx, range);
+Console.WriteLine($"App package evidence named blocking apps in {appxFindings.SelectMany(item => item.Details)
+    .Where(detail => detail.Label is "App Windows asked to close" or "Apps Windows asked to close")
+    .Sum(detail => detail.AffectedCount)} app references across deployment failures.");
 var graphicsIncidents = incidents.Where(incident => incident.Category == Categories.Display).ToArray();
 var linkedGraphicsReports = graphicsIncidents.Where(incident => IncidentAnalysis.GraphicsEvidenceFor(incident) is not null).ToArray();
 var graphicsFindings = IncidentAnalysis.Analyze(graphicsIncidents, linkedGraphicsReports, range);

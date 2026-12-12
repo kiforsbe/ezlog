@@ -131,8 +131,16 @@ public sealed partial class MainWindow
                 _ => "The events occurred close together in time."
             };
             var card = new StackPanel { Spacing = 6 };
-            card.Children.Add(Text(basis, secondary: true));
             card.Children.Add(Text(finding.Explanation));
+            AddExpandableList(card, finding.Details, 6, "more recorded details", (detail, _) =>
+            {
+                var label = finding.AffectedCount > 1 ? $"{detail.Label} · {detail.AffectedCount:N0} events" : detail.Label;
+                var row = new StackPanel { Spacing = 2 };
+                row.Children.Add(Text(label, secondary: true));
+                row.Children.Add(Text(detail.Value));
+                return row;
+            });
+            card.Children.Add(Text(basis, secondary: true));
             var supporting = finding.IncidentKeys.Where(evidence.ContainsKey).Select(key => evidence[key])
                 .OrderBy(item => item.Timestamp).ToArray();
             var records = finding.EvidenceRecords is { Count: > 0 } explicitRecords

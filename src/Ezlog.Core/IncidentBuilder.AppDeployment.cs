@@ -21,6 +21,23 @@ public static partial class IncidentBuilder
                 group.Where(item => item.Record.Id == 401).Select(item => item.Record).ToArray(), TimeSpan.FromMinutes(2));
         }
 
+        var blockedDeployments = source.Where(record => !attached.Contains(record.Key)
+                && EventCatalog.AppxReason(record)?.Title == EventCatalog.AppxInUseTitle)
+            .ToLookup(record => (EventCatalog.AppxActivity(record), record.Generation));
+        foreach (var detail in source.Where(EventCatalog.IsAppxUsageEvidence))
+        {
+            if (EventCatalog.AppxActivity(detail) is not { } activity)
+                continue;
+
+            var package = EventCatalog.Field(detail, detail.Id == 664 ? "PackageMoniker" : "ProcessingPackageFullName");
+            var matches = blockedDeployments[(activity, detail.Generation)].Where(primary =>
+                (detail.Timestamp - primary.Timestamp).Duration() <= TimeSpan.FromMinutes(2) &&
+                (package is null || string.Equals(package, EventCatalog.Field(primary, "PackageFullName"),
+                    StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+            if (matches.Length == 1)
+                AddEvidence(matches[0], detail, evidence, attached);
+        }
+
         void JoinUnique(EventRecord[] primaries, EventRecord[] companions, TimeSpan window)
         {
             foreach (var primary in primaries)
