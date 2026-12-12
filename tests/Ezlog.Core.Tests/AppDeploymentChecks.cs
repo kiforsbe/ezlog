@@ -54,6 +54,27 @@ internal static class AppDeploymentChecks
             "Pair only matching AppX activity, package and status");
         Expect(IncidentAnalysis.Analyze(incidents, [incidents.Single(item => item.Key == appx.Key)], range)
             .Any(item => item.Title == "App files were in use"), "Explain the exact package failure");
+
+        var friendlyDeployment = IncidentBuilder.Build([appx with { InstalledPackageDisplayName = "Example Editor" }]).Single();
+        Expect(friendlyDeployment.Title == "App package deployment failed · Example Editor" &&
+            friendlyDeployment.EntityKey == incidents.Single(item => item.Key == appx.Key).EntityKey &&
+            friendlyDeployment.Description.Contains("Example.Editor_1.7.0.0_x64__publisher", StringComparison.Ordinal),
+            "Installed display names leave the package identity and original fields intact");
+
+        Incident Update(string value, string? installed = null) => IncidentBuilder.Build([new EventRecord(
+            "System", "Microsoft-Windows-WindowsUpdateClient", 19, 0, 5, current,
+            new Dictionary<string, string> { ["updateTitle"] = value }) { InstalledPackageDisplayName = installed }]).Single();
+        const string codex = "9PLM9XGG6VKS-OpenAI.Codex";
+        var storeUpdate = Update(codex, "ChatGPT");
+        Expect(storeUpdate.Title == "Update installed · ChatGPT" && storeUpdate.EntityName == "ChatGPT" &&
+            storeUpdate.Description.Contains(codex, StringComparison.Ordinal),
+            "Store updates use the Windows app name and retain their raw Store update identifier");
+        Expect(Update("9NRZT3Q9R3DL-Microsoft.WindowsAppRuntime.2", "WindowsAppRuntime.2").Title == "Update installed · Windows App Runtime 2" &&
+            Update("9NBLGGH4NNS1-Microsoft.DesktopAppInstaller").Title == "Update installed · App Installer",
+            "Known package identities get readable names even when package metadata is unavailable or still technical");
+        Expect(Update("9NRZT3Q9R3DL-Unknown.Product").Title == "Update installed · Unknown.Product" &&
+            Update("Example Security Update (KB1234567)").Title == "Update installed · KB1234567",
+            "An unknown package retains its package name and ordinary Windows updates keep their KB number");
     }
 
     private static void Expect(bool condition, string message)

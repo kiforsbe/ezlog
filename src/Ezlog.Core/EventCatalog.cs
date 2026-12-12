@@ -192,7 +192,10 @@ internal static partial class EventCatalog
             _ => "Update started"
         };
         var key = UpdateIdentity(record);
-        var title = string.IsNullOrEmpty(kb) ? DisplayLabel(update) : kb.ToUpperInvariant();
+        var package = PackageLabels.StorePackageName(update);
+        var title = string.IsNullOrEmpty(kb)
+            ? DisplayLabel(PackageLabels.FriendlyName(package, record.InstalledPackageDisplayName) ?? update)
+            : kb.ToUpperInvariant();
         var error = Field(record, "errorCode");
         var summary = record.Id switch
         {
@@ -203,8 +206,8 @@ internal static partial class EventCatalog
         };
         return Make(record, Categories.Updates, kind,
             title is null ? $"Windows {char.ToLowerInvariant(kind[0])}{kind[1..]}" : $"{kind} · {title}",
-            Describe(summary, ("Update", update), ("Error code", error)),
-            key, string.IsNullOrEmpty(kb) ? update : kb.ToUpperInvariant());
+            Describe(summary, (package is null ? "Update" : "Store update identifier", update), ("Error code", error)),
+            key, title);
     }
 
     private static Incident? SystemEvent(EventRecord record)

@@ -33,12 +33,13 @@ internal static partial class EventCatalog
             return null;
 
         var package = Field(record, "PackageFullName");
-        var name = DisplayLabel(package?.Split('_', 2)[0]);
+        var packageName = package?.Split('_', 2)[0];
+        var name = DisplayLabel(PackageLabels.FriendlyName(packageName, record.InstalledPackageDisplayName));
         var code = HexCode(Field(record, "ErrorCode"));
         return Make(record, Categories.Updates, AppxFailureKind, TitleWithName(AppxFailureKind, name),
             Describe(AppxReason(record)?.Why ?? "Windows could not finish deploying this app package.",
                 ("Package", package), ("Error code", code), ("Deployment detail", DisplayLabel(Field(record, "SummaryError")))),
-            Identity("appx", name), name);
+            Identity("appx", packageName), name);
     }
 
     internal static string? RuntimeJoinKey(EventRecord record)

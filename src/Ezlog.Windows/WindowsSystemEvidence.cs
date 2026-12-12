@@ -9,6 +9,7 @@ internal sealed class WindowsSystemEvidence(bool live = false)
     private readonly WindowsWerEvidence wer = new();
     private readonly WindowsSleepCapabilities sleep = WindowsSleepCapabilities.Capture();
     private readonly WindowsStorageEvidence storage = new();
+    private readonly WindowsPackageLabels packages = new();
 
     internal EventRecord Enrich(EventRecord record, CancellationToken cancellationToken)
     {
@@ -16,6 +17,7 @@ internal sealed class WindowsSystemEvidence(bool live = false)
         record = servicing.Enrich(record, cancellationToken);
         record = graphics.Enrich(record, cancellationToken);
         record = sleep.Enrich(record);
+        record = packages.Enrich(record);
         return storage.Enrich(record, cancellationToken);
     }
 }
