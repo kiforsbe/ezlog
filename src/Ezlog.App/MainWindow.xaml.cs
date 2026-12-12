@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window
             return;
 
         NavigateTo(args.IsSettingsSelected ? DashboardPage.Settings :
+            ReferenceEquals(args.SelectedItem, AnalysisNavigation) ? DashboardPage.Analysis :
             ReferenceEquals(args.SelectedItem, StatisticsNavigation) ? DashboardPage.Statistics : DashboardPage.Timeline);
     }
 
@@ -93,7 +94,7 @@ public sealed partial class MainWindow : Window
         {
             DashboardPage.Statistics => StatisticsNavigation,
             DashboardPage.Settings => Navigation.SettingsItem,
-            DashboardPage.Analysis => null,
+            DashboardPage.Analysis => AnalysisNavigation,
             _ => TimelineNavigation
         };
         TimelinePage.Visibility = page == DashboardPage.Timeline ? Visibility.Visible : Visibility.Collapsed;

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Ezlog.Core;
 
 internal static class DiagnosticResponsesChecks
@@ -100,6 +101,15 @@ internal static class DiagnosticResponsesChecks
                 "a completed validated delta stream returns its ranked record-backed cause");
         }
 
+        var researchedOutput = JsonNode.Parse(output)!.AsObject();
+        researchedOutput["researchFindings"] = JsonSerializer.SerializeToNode(new[]
+        {
+            Finding("cause", 1, "https://learn.microsoft.com/windows/", Evidence),
+            Finding("check", 1, "https://support.microsoft.com/windows", Evidence),
+            Finding("cause", 1, "https://unverified.example/", Evidence),
+            Finding("check", 2, "https://support.microsoft.com/windows", Evidence),
+            Finding("cause", 1, "https://learn.microsoft.com/windows/", "E-00112233445566778899AABC")
+        });
         var researchReply = new Reply(async (request, token) =>
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
@@ -107,6 +117,8 @@ internal static class DiagnosticResponsesChecks
             Check(root.GetProperty("tool_choice").GetString() == "required" &&
                 root.GetProperty("tools")[0].GetProperty("type").GetString() == "web_search",
                 "diagnostic research requires the web search tool");
+            Check(root.GetProperty("text").GetProperty("format").GetProperty("schema").GetProperty("properties")
+                .TryGetProperty("researchFindings", out _), "the response schema requires source findings tied to causes or checks");
             return Sse(Frame(new
             {
                 type = "response.completed",
@@ -119,7 +131,7 @@ internal static class DiagnosticResponsesChecks
                             sources = new[] { new { url = "https://learn.microsoft.com/windows/" }, new { url = "https://support.microsoft.com/windows" } } } },
                         new { type = "message", role = "assistant", content = new[] { new
                         {
-                            type = "output_text", text = output, annotations = new[]
+                            type = "output_text", text = researchedOutput.ToJsonString(), annotations = new[]
                             {
                                 new { type = "url_citation", url = "https://learn.microsoft.com/windows/", title = "Windows guidance" },
                                 new { type = "url_citation", url = "javascript:alert(1)", title = "Invalid link" }
@@ -136,6 +148,11 @@ internal static class DiagnosticResponsesChecks
             Check(result.WebSearchPerformed && result.WebSources is [{ Cited: true, Title: "Windows guidance" }, { Cited: false }] &&
                 result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
                 "the result validates actual search, prefers cited URLs, removes unsafe URLs and retains local evidence");
+            Check(result.ResearchFindings is
+                [{ Target: DiagnosticResearchTarget.Cause, Number: 1 }, { Target: DiagnosticResearchTarget.Check, Number: 1 }] &&
+                result.ResearchFindings[0].Applicability.Contains(Evidence) &&
+                result.ResearchFindings[1].Impact.Contains("expected version"),
+                "retain source-backed comparisons and practical checks, excluding unverifiable citations and targets");
         }
         var sourceAnnotation = Frame(new
         {
@@ -220,6 +237,15 @@ internal static class DiagnosticResponsesChecks
 
         async Task<DiagnosticAnalysisResult> Analyze(DiagnosticResponsesClient client, CancellationToken token = default) =>
             await client.AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token, model, "{}", Allowed, token);
+
+        static object Finding(string target, int number, string sourceUrl, string reference) =>
+            new
+            {
+                target, number, sourceUrl,
+                finding = "The vendor documented this symptom for a specific driver release.",
+                applicability = $"The symptom is consistent with {reference}, but the event omits the driver version.",
+                impact = "Check the installed driver against the expected version to see whether the advisory applies."
+            };
 
         async Task Reject(HttpResponseMessage response, DiagnosticResponseError expected)
         {

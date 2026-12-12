@@ -20,6 +20,9 @@
                 <NavigationViewItem x:Name="StatisticsNavigation" Content="Statistics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="AnalysisNavigation" Content="Diagnostic report" Visibility="Collapsed">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
             <Grid x:Name="Workspace" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 Loaded="Workspace_Loaded" SizeChanged="Workspace_SizeChanged">

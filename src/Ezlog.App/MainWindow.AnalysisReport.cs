@@ -14,7 +14,11 @@ public sealed partial class MainWindow
     private bool savingAnalysisReport;
 
     private void OpenAnalysisReport(AnalysisReport report) =>
-        NavigateTo(DashboardPage.Analysis, () => analysisReport = report);
+        NavigateTo(DashboardPage.Analysis, () =>
+        {
+            analysisReport = report;
+            AnalysisNavigation.Visibility = Visibility.Visible;
+        });
 
     private void ShowAnalysisReport()
     {
