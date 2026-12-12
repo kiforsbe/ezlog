@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     private bool building;
     private bool rebuildPending;
     private int readGeneration;
+    private int historyRevision;
     private int pendingCount;
     private int lost;
     private bool reading;
@@ -233,6 +234,7 @@ public sealed partial class MainWindow
                 && (currentCoverage.Limitation is not null || item.Timestamp < currentCoverage.OldestAvailable));
             history = results.Records.Concat(previouslyRead).DistinctBy(item => item.Key)
                 .OrderByDescending(item => item.Timestamp).Take(SessionLimit).ToArray();
+            historyRevision++;
             coverage = results.Coverage;
             loadedRange = queried;
             foreach (var (channel, gap) in interruptedAtReadStart)
@@ -294,6 +296,7 @@ public sealed partial class MainWindow
                 rebuildPending = false;
                 var buffered = live.Values.ToArray();
                 var recentHistory = history;
+                var revision = historyRevision;
                 var markers = marks.ToArray();
                 var interpreted = await Task.Run<IReadOnlyList<Incident>>(() =>
                 {
@@ -302,7 +305,8 @@ public sealed partial class MainWindow
                         .OrderByDescending(incident => incident.Timestamp).ToArray();
                 }, lifetime.Token);
 
-                if (!lifetime.IsCancellationRequested && !rebuildPending)
+                // Live arrivals queue the next snapshot. Publish this one unless its history was replaced.
+                if (!lifetime.IsCancellationRequested && revision == historyRevision)
                 {
                     incidents = interpreted;
                     RefreshVisiblePage();

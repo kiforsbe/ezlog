@@ -35,8 +35,9 @@ public static partial class IncidentAnalysis
     private static readonly TimeSpan PrecedingWindow = TimeSpan.FromMinutes(5);
 
     public static IReadOnlyList<CauseFinding> Analyze(IReadOnlyList<Incident> incidents,
-        IReadOnlyList<Incident> selected, DateRange range)
+        IReadOnlyList<Incident> selected, DateRange range, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var candidates = incidents.OrderBy(item => item.Timestamp).ToArray();
         var signatures = candidates.Where(item => range.Contains(item.Timestamp) && FaultSignature(item) is not null)
             .ToLookup(item => FaultSignature(item)!, StringComparer.OrdinalIgnoreCase);
@@ -45,6 +46,7 @@ public static partial class IncidentAnalysis
         var start = 0;
         foreach (var target in selected.OrderBy(item => item.Timestamp))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             observations.AddRange(GraphicsCauses(target));
             observations.AddRange(AppDeploymentCauses(target));
             observations.AddRange(NetworkDeviceCauses(target));
@@ -65,6 +67,8 @@ public static partial class IncidentAnalysis
                 before++;
             for (var index = before - 1; index >= start; index--)
             {
+                if ((index & 63) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
                 var context = candidates[index];
                 if (context.Records.Any(EventCatalog.IsBootBoundary))
                     break;

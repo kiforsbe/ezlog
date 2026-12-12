@@ -4,6 +4,14 @@ All notable changes to ezlog are documented here. The current project version is
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Timeline updating during bursts of incoming events and restore the date filter when navigating Back or Forward.
+- Keep nearby-event statistics responsive in dense windows, exclude matches across a restart, and cancel calculations for superseded selections.
+- Preserve section headings in diagnostic reports, including headings followed immediately by a subsection.
+- Keep ChatGPT sign-in waiting for a matching callback after an unrelated callback is rejected.
+- Load the storage probe's Windows PowerShell modules from the system module directory.
+
 ## [0.1.0] — First release candidate
 
 ### Added

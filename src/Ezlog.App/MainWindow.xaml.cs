@@ -91,6 +91,8 @@ public sealed partial class MainWindow : Window
         var showingAnalysis = page == DashboardPage.Analysis;
         showingSettings = page == DashboardPage.Settings;
         showingStatistics = page == DashboardPage.Statistics;
+        if (!showingStatistics)
+            CancelStatisticsDetail();
         Navigation.SelectedItem = page switch
         {
             DashboardPage.Statistics => StatisticsNavigation,
@@ -217,16 +219,22 @@ public sealed partial class MainWindow : Window
 
     private async Task SetRangeAsync(DateRange current, int index)
     {
-        range = current;
-        acceptedRangeIndex = index;
-        CustomRangeText.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
-        CustomRangeText.Content = index == 3 ? $"{LocalStamp(range.Start)} – {LocalStamp(range.End)}" : "";
+        UpdateDateRange(current, index);
 
         // A date change invalidates the exact incident keys from a statistics drill-down.
         drill = null;
         ApplyDashboardFilter();
         ResetTimelinePage();
         await ReadSelectedRangeAsync();
+    }
+
+    private void UpdateDateRange(DateRange current, int index)
+    {
+        CancelStatisticsDetail();
+        range = current;
+        acceptedRangeIndex = index;
+        CustomRangeText.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+        CustomRangeText.Content = index == 3 ? $"{LocalStamp(range.Start)} – {LocalStamp(range.End)}" : "";
     }
 
     private async Task<DateRange?> PickRangeAsync()

@@ -173,7 +173,11 @@ public sealed class DiagnosticBundle
                     Statistics.Count, Statistics.AffectedDays, Statistics.First, Statistics.Latest,
                     Statistics.Buckets, Statistics.Signatures, Statistics.Comparison, Statistics.Recovery,
                     Statistics.Burst, Statistics.Changes,
-                    Nearby = Statistics.Nearby.Select(item => new { item.Kind, item.Count, item.Before, item.After, item.FullyCovered, item.Matches })
+                    Nearby = Statistics.Nearby.Select(item => new
+                    {
+                        item.Kind, item.Count, item.Before, item.After, item.FullyCovered,
+                        Matches = ExportMatches(item.Matches, cancellationToken)
+                    })
                 },
                 Logs = sources.Select(source => new { source.Channel, source.Path, Count = source.Records.Length,
                     WithoutXml = source.Records.Count(item => item.Record.Xml is null) }),
@@ -233,6 +237,15 @@ public sealed class DiagnosticBundle
                     excerpts.WriteLine(line);
                 excerpts.WriteLine();
             }
+        }
+    }
+
+    private static IEnumerable<NearbyMatch> ExportMatches(IEnumerable<NearbyMatch> matches, CancellationToken token)
+    {
+        foreach (var match in matches)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return match;
         }
     }
 

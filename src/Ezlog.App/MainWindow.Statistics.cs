@@ -33,7 +33,11 @@ public sealed partial class MainWindow
     private StatisticRowKey? statisticsSelection;
     private StatisticRowKey? renderedStatisticsSelection;
     private bool syncingStatistics;
-    private int statisticsGeneration;
+    private CancellationTokenSource? statisticsRequest;
+    private StatisticDetailQuery? statisticsQuery;
+    private bool statisticsRefreshPending;
+
+    private sealed record StatisticDetailQuery(StatisticRowKey Key, IReadOnlySet<IncidentSeverity>? Severities);
 
     private void SelectStatistics(string category, string entity, string kind)
     {
@@ -162,7 +166,15 @@ public sealed partial class MainWindow
 
     private async void LoadStatisticsDetail(StatisticRow? row)
     {
-        var generation = ++statisticsGeneration;
+        var query = row is null ? null : new StatisticDetailQuery(row.Key, selectedSeverities);
+        if (query is not null && query == statisticsQuery && statisticsRequest is not null)
+        {
+            // Let the active selection finish during live bursts, then calculate the latest snapshot once.
+            statisticsRefreshPending = true;
+            return;
+        }
+
+        CancelStatisticsDetail();
         if (row is null)
         {
             renderedStatisticsSelection = null;
@@ -177,29 +189,52 @@ public sealed partial class MainWindow
         var severities = selectedSeverities;
         var sourceCoverage = CurrentCoverage();
         var available = loadedRange;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        statisticsRequest = request;
+        statisticsQuery = query;
         try
         {
             var analysis = await Task.Run(() =>
             {
                 var report = IncidentStatistics.Build(snapshot, activeRange, row.Category,
-                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity, severities);
+                    row.Key.EntityKey, TimeZoneInfo.Local, row.Kind, sourceCoverage, available, row.Key.UnknownEntity,
+                    severities, request.Token);
                 var keys = report.IncidentKeys.ToHashSet(StringComparer.Ordinal);
                 var selected = snapshot.Where(item => keys.Contains(item.Key)).ToArray();
-                return (Report: report, Selected: selected, Findings: IncidentAnalysis.Analyze(snapshot, selected, activeRange));
-            }, lifetime.Token);
-            if (generation == statisticsGeneration && !lifetime.IsCancellationRequested)
+                return (Report: report, Selected: selected,
+                    Findings: IncidentAnalysis.Analyze(snapshot, selected, activeRange, request.Token));
+            }, request.Token);
+            if (ReferenceEquals(statisticsRequest, request) && !request.IsCancellationRequested)
                 RenderStatistics(row, analysis.Report, analysis.Selected, snapshot, analysis.Findings);
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
         }
         catch (Exception)
         {
-            if (generation != statisticsGeneration)
+            if (!ReferenceEquals(statisticsRequest, request) || request.IsCancellationRequested)
                 return;
             StatisticsDetail.Children.Clear();
             StatisticsDetail.Children.Add(Text("Statistics could not be calculated for this selection."));
         }
+        finally
+        {
+            if (ReferenceEquals(statisticsRequest, request))
+            {
+                statisticsRequest = null;
+                statisticsQuery = null;
+                if (statisticsRefreshPending && !lifetime.IsCancellationRequested)
+                    LoadStatisticsDetail(StatisticsList.SelectedItem as StatisticRow);
+            }
+        }
+    }
+
+    private void CancelStatisticsDetail()
+    {
+        statisticsRequest?.Cancel();
+        statisticsRequest = null;
+        statisticsQuery = null;
+        statisticsRefreshPending = false;
     }
 
     private void RenderStatistics(StatisticRow row, StatisticsReport result, IReadOnlyList<Incident> selected,
@@ -371,25 +406,24 @@ public sealed partial class MainWindow
                 detail.Children.Add(Text($"Seen before {nearby.Before:N0} and after {nearby.After:N0} of the selected events.", secondary: true));
                 if (nearby.FullyCovered is { } covered && covered < result.Count)
                     detail.Children.Add(Text($"Windows history covers the full window around {covered:N0} of {result.Count:N0} {eventNoun}.", secondary: true));
-                foreach (var group in nearby.Groups.Take(20))
+                foreach (var group in nearby.Groups)
                 {
-                    var match = group.Matches[0];
+                    var match = group.Closest;
                     var selected = group.Incidents.First(item => item.Key == match.IncidentKey);
                     var neighbor = group.Incidents.First(item => item.Key == match.NearbyIncidentKey);
-                    var nearbyCount = group.Matches.Select(pair => pair.NearbyIncidentKey).Distinct().Count();
-                    var selectedCount = group.Matches.Select(pair => pair.IncidentKey).Distinct().Count();
-                    var label = group.Matches.Count == 1
+                    var selectedCount = group.SelectedCount;
+                    var label = group.PairCount == 1
                         ? $"{DescribeOffset(match.Offset)} · {LocalStamp(selected.Timestamp)}"
-                        : $"{nearbyCount:N0} occurrences · near {selectedCount:N0} {(selectedCount == 1 ? "event" : "events")}"
+                        : $"{group.NearbyCount:N0} occurrences · near {selectedCount:N0} {(selectedCount == 1 ? "event" : "events")}"
                             + $" · closest {DescribeOffset(match.Offset)} · {LocalStamp(group.Incidents[0].Timestamp)}";
                     detail.Children.Add(EventAction(neighbor, label, (_, _) =>
                         DrillTo(group.Incidents.Select(item => item.Key), "Nearby events",
                             new DateRange(group.Incidents[0].Timestamp, group.Incidents[^1].Timestamp.AddTicks(1)), neighbor.Key)));
                 }
-                if (nearby.Groups.Count > 20)
+                if (nearby.HasMoreGroups)
                 {
                     detail.Children.Add(Action("See all matching events", (_, _) =>
-                        DrillTo(nearby.Matches.SelectMany(match => new[] { match.IncidentKey, match.NearbyIncidentKey }),
+                        DrillTo(nearby.IncidentKeys,
                             nearby.Kind, new DateRange(range.Start - NearbyWindow, range.End + NearbyWindow))));
                 }
                 expander.Content = detail;

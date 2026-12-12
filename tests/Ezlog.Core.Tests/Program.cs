@@ -8,6 +8,8 @@ var checks = new (string Name, Action Run)[]
     ("Timeline bursts preserve consecutive, same-source events and exact members", TimelineBursts),
     ("Event previews identify the affected item and carry useful facts", EventPreviews),
     ("Statistics groups repeated events and retains exact nearby matches", GroupedStatistics),
+    ("Nearby statistics keep exact results within one boot without allocating every pair", NearbyStatisticsChecks.Run),
+    ("Diagnostic reports preserve consecutive Markdown headings", AnalysisReportChecks.Run),
     ("Cause analysis ranks recorded reasons and retains evidence for timing clues", CauseAnalysis),
     ("Graphics causes rank capture-time evidence ahead of possible explanations", GraphicsDiagnosisChecks.Run),
     ("Windows connectivity and device events preserve the original diagnostic evidence", NetworkDeviceChecks.Run),
@@ -229,7 +231,8 @@ static void GroupedStatistics()
     var nearby = report.Nearby.Single();
     var group = nearby.Groups.Single();
     Expect(report.Count == 2 && report.EventGroups.Single().Incidents.Count == 2 &&
-        nearby.Count == 2 && nearby.Matches.Count == 4 && group.Matches.Count == 4,
+        nearby.Count == 2 && nearby.Matches.Count == 4 && group.PairCount == 4 &&
+        group.SelectedCount == 2 && group.NearbyCount == 2 && group.Closest.Offset == TimeSpan.FromSeconds(20),
         "Two grouped crashes and two nearby recoveries retain all four pairs");
     Expect(group.Incidents.Select(item => item.Key).ToHashSet().SetEquals(incidents.Select(item => item.Key)),
         "Grouped analysis links to the exact events it describes");

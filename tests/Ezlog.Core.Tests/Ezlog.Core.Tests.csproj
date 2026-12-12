@@ -6,5 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Ezlog.Core/Ezlog.Core.csproj" />
     <Compile Include="../../src/Ezlog.App/DemoEvents.cs" Link="DemoEvents.cs" />
+    <Compile Include="../../src/Ezlog.App/AnalysisReport.cs" Link="AnalysisReport.cs" />
+    <Compile Include="../../src/Ezlog.App/ReportMarkdown.cs" Link="ReportMarkdown.cs" />
   </ItemGroup>
 </Project>

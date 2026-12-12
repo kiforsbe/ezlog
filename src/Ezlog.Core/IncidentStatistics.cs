@@ -9,10 +9,12 @@ public sealed record StatisticBucket(DateRange Range, string Label, int Count, I
 
 public sealed record NearbyMatch(string IncidentKey, string NearbyIncidentKey, TimeSpan Offset);
 
-public sealed record NearbyEvidenceGroup(IReadOnlyList<Incident> Incidents, IReadOnlyList<NearbyMatch> Matches);
+public sealed record NearbyEvidenceGroup(IReadOnlyList<Incident> Incidents, NearbyMatch Closest,
+    int PairCount, int SelectedCount, int NearbyCount);
 
 public sealed record NearbyStatistic(string Kind, int Count, int Before, int After,
-    IReadOnlyList<NearbyMatch> Matches, int? FullyCovered, IReadOnlyList<NearbyEvidenceGroup> Groups);
+    IReadOnlyList<NearbyMatch> Matches, int? FullyCovered, IReadOnlyList<NearbyEvidenceGroup> Groups,
+    IReadOnlyList<string> IncidentKeys, bool HasMoreGroups);
 
 public sealed record StatisticSignature(string Label, int Count, IReadOnlyList<string> IncidentKeys);
 
@@ -47,15 +49,17 @@ public sealed record StatisticsReport(
     IReadOnlyList<StatisticChange> Changes,
     IReadOnlyList<TimelineBurst> EventGroups);
 
-public static class IncidentStatistics
+public static partial class IncidentStatistics
 {
     public static readonly TimeSpan NearbyWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan BurstWindow = TimeSpan.FromMinutes(15);
 
     public static StatisticsReport Build(IReadOnlyList<Incident> incidents, DateRange range, string category,
         string? entityKey, TimeZoneInfo timeZone, string? kind = null, IReadOnlyList<SourceCoverage>? coverage = null,
-        DateRange? loadedRange = null, bool unknownEntity = false, IReadOnlySet<IncidentSeverity>? severities = null)
+        DateRange? loadedRange = null, bool unknownEntity = false, IReadOnlySet<IncidentSeverity>? severities = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var all = incidents.DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
             .OrderBy(item => item.Timestamp).ToArray();
         bool InEntity(Incident item) =>
@@ -77,7 +81,7 @@ public static class IncidentStatistics
             Keys(selected),
             Contributors(selected),
             Buckets(selected, range, timeZone),
-            Nearby(all, selected, windowContext, eventGroups, timeZone),
+            Nearby(all, selected, windowContext, eventGroups, timeZone, cancellationToken),
             Signatures(selected),
             Recovery(scope.Where(item => range.Contains(item.Timestamp)).ToArray(), selected, all, windowContext),
             Comparison(series, selected, range, channels, timeZone, windowContext),
@@ -179,76 +183,6 @@ public static class IncidentStatistics
         return new(local, offset);
     }
 
-    private static IReadOnlyList<NearbyStatistic> Nearby(Incident[] all, Incident[] selected, CoverageWindow coverage,
-        IReadOnlyList<TimelineBurst> eventGroups, TimeZoneInfo zone)
-    {
-        var candidates = all.Where(IsNearbyCandidate).Where(item => !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
-        var targets = selected.Where(item => !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
-        var matches = new Dictionary<string, List<NearbyMatch>>(StringComparer.Ordinal);
-        var channels = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var first = 0;
-        foreach (var target in targets)
-        {
-            var lower = Shift(target.Timestamp, -NearbyWindow);
-            var upper = Shift(target.Timestamp, NearbyWindow);
-            while (first < candidates.Length && candidates[first].Timestamp < lower)
-            {
-                first++;
-            }
-
-            for (var index = first; index < candidates.Length && candidates[index].Timestamp <= upper; index++)
-            {
-                var neighbor = candidates[index];
-                if (EventCatalog.Equal(target.Key, neighbor.Key) ||
-                    neighbor.Records.Any(record => target.Records.Any(own => EventCatalog.Equal(own.Key, record.Key))))
-                {
-                    continue;
-                }
-
-                if (!matches.TryGetValue(neighbor.Kind, out var group))
-                {
-                    group = [];
-                    matches.Add(neighbor.Kind, group);
-                    channels.Add(neighbor.Kind, new(StringComparer.OrdinalIgnoreCase));
-                }
-
-                group.Add(new(target.Key, neighbor.Key, neighbor.Timestamp - target.Timestamp));
-                if (neighbor.Records.FirstOrDefault() is { } primary)
-                {
-                    channels[neighbor.Kind].Add(primary.Channel);
-                }
-            }
-        }
-
-        if (matches.Count == 0)
-            return [];
-
-        var sourceGroups = GroupKeyByIncident(eventGroups);
-        var neighborGroups = GroupKeyByIncident(GroupEvents(all, zone));
-        var incidentsByKey = all.ToDictionary(item => item.Key);
-        return matches.Select(entry =>
-        {
-            var group = entry.Value.GroupBy(match => match.IncidentKey).ToArray();
-            return new NearbyStatistic(entry.Key, group.Length,
-                group.Count(items => items.Any(item => item.Offset < TimeSpan.Zero)),
-                group.Count(items => items.Any(item => item.Offset > TimeSpan.Zero)),
-                entry.Value,
-                coverage.IsKnown
-                    ? targets.Count(item => coverage.Covers(new(Shift(item.Timestamp, -NearbyWindow),
-                        Shift(item.Timestamp, NearbyWindow + TimeSpan.FromTicks(1))), channels[entry.Key]))
-                    : null,
-                entry.Value.GroupBy(match => (sourceGroups[match.IncidentKey], neighborGroups[match.NearbyIncidentKey]))
-                    .Select(items =>
-                    {
-                        var pairs = items.OrderBy(match => match.Offset.Duration()).ToArray();
-                        var events = pairs.SelectMany(match => new[] { match.IncidentKey, match.NearbyIncidentKey })
-                            .Distinct().Select(key => incidentsByKey[key]).OrderBy(item => item.Timestamp).ToArray();
-                        return new NearbyEvidenceGroup(events, pairs);
-                    })
-                    .OrderByDescending(items => items.Incidents[^1].Timestamp).ToArray());
-        }).OrderByDescending(item => item.Count).ThenBy(item => item.Kind, StringComparer.CurrentCultureIgnoreCase).ToArray();
-    }
-
     private static Dictionary<string, string> GroupKeyByIncident(IReadOnlyList<TimelineBurst> groups) =>
         groups.SelectMany(group => group.Incidents.Select(item => (item.Key, GroupKey: group.Key)))
             .ToDictionary(item => item.Key, item => item.GroupKey);
@@ -302,10 +236,7 @@ public static class IncidentStatistics
         var open = new Dictionary<(string Entity, string Family), Incident>();
         var ambiguous = new HashSet<(string Entity, string Family)>();
         var completed = new List<RecoveryMatch>();
-        var bootBoundaries = all.SelectMany(item => item.Records.Where(EventCatalog.IsBootBoundary)
-                .Select(record => record.Timestamp)
-                .DefaultIfEmpty(item.Kind == "Unexpected restart" ? item.Timestamp : DateTimeOffset.MinValue))
-            .Where(timestamp => timestamp != DateTimeOffset.MinValue).Distinct().Order().ToArray();
+        var bootBoundaries = BootBoundaries(all);
         var unknown = 0;
         foreach (var item in endpoints)
         {
@@ -382,6 +313,12 @@ public static class IncidentStatistics
                 (durations[middle].Ticks - durations[middle - 1].Ticks) / 2);
         return new(completed, unknown, median, durations.Length > 0 ? durations[^1] : null);
     }
+
+    private static DateTimeOffset[] BootBoundaries(Incident[] all) =>
+        all.SelectMany(item => item.Records.Where(EventCatalog.IsBootBoundary)
+                .Select(record => record.Timestamp)
+                .DefaultIfEmpty(item.Kind == "Unexpected restart" ? item.Timestamp : DateTimeOffset.MinValue))
+            .Where(timestamp => timestamp != DateTimeOffset.MinValue).Distinct().Order().ToArray();
 
     private static bool CrossesBoot(DateTimeOffset[] boundaries, DateTimeOffset start, DateTimeOffset end)
     {

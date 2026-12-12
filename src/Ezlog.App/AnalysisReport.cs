@@ -70,7 +70,7 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
     private static IEnumerable<(int Level, string Heading, string Text)> ReadNarrative(string markdown)
     {
         using var reader = new StringReader(markdown);
-        var heading = "Diagnosis";
+        string? heading = null;
         var level = 2;
         var body = new StringBuilder();
         while (reader.ReadLine() is { } line)
@@ -80,8 +80,8 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             var markers = line.Length - label.Length;
             if (markers is >= 1 and <= 6 && label.StartsWith(' ') && !string.IsNullOrWhiteSpace(label))
             {
-                if (body.Length > 0)
-                    yield return (level, heading, body.ToString().Trim());
+                if (body.Length > 0 || heading is not null)
+                    yield return (level, heading ?? "Diagnosis", body.ToString().Trim());
                 heading = label.Trim().TrimEnd('#').TrimEnd();
                 level = Math.Clamp(markers, 2, 6);
                 body.Clear();
@@ -91,8 +91,8 @@ internal sealed partial record AnalysisReport(DateTimeOffset CreatedAt, string S
             if (line.Length > 0 || body.Length > 0)
                 body.AppendLine(line);
         }
-        if (body.Length > 0 || heading != "Diagnosis")
-            yield return (level, heading, body.ToString().Trim());
+        if (body.Length > 0 || heading is not null)
+            yield return (level, heading ?? "Diagnosis", body.ToString().Trim());
     }
 
     private static string CleanText(string value) =>
