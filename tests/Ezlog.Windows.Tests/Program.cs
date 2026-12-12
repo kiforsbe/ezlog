@@ -120,9 +120,11 @@ if (!page.Records.SequenceEqual(page.Records.OrderByDescending(record => record.
 Console.WriteLine($"History smoke read {page.Records.Count} records across {page.Coverage.Count} source statuses.");
 Console.WriteLine($"WER matched {page.Records.Count(record => record.WerEvidence is not null)} event records to accessible report metadata. " +
     $"CBS matched {page.Records.Count(record => record.ServicingEvidence is not null)} servicing records.");
-var appx = IncidentBuilder.Build(page.Records).Where(incident => incident.Kind == "App package deployment failed").ToArray();
+var incidents = IncidentBuilder.Build(page.Records);
+DiagnosticExportChecks.VerifyOriginalWindowsRecord(incidents, page.Coverage, range);
+var appx = incidents.Where(incident => incident.Kind == "App package deployment failed").ToArray();
 Console.WriteLine($"App package history found {appx.Length} failures, including {appx.Count(incident => incident.Records.Count > 1)} paired records.");
-var graphicsIncidents = IncidentBuilder.Build(page.Records).Where(incident => incident.Category == Categories.Display).ToArray();
+var graphicsIncidents = incidents.Where(incident => incident.Category == Categories.Display).ToArray();
 var linkedGraphicsReports = graphicsIncidents.Where(incident => IncidentAnalysis.GraphicsEvidenceFor(incident) is not null).ToArray();
 var graphicsFindings = IncidentAnalysis.Analyze(graphicsIncidents, linkedGraphicsReports, range);
 Equal(false, linkedGraphicsReports.Any(incident => IncidentAnalysis.GraphicsEvidenceFor(incident)!.CaptureHint > incident.Timestamp),
