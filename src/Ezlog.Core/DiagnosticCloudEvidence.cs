@@ -88,6 +88,7 @@ public sealed partial class DiagnosticCloudEvidence
                 CollectedAt = bundle.CollectedAt.UtcDateTime,
                 Range = range,
                 LoadedRange = loadedRange,
+                bundle.CollectionLimits,
                 SourceCoverage = coverage,
                 SystemAtCollection = system,
                 SelectedIncidentCount = bundle.Selected.Count,

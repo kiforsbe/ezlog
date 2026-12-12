@@ -83,6 +83,8 @@ public sealed partial class MainWindow
                 $"{bundle.Records.Count:N0} evidence {(bundle.Records.Count == 1 ? "record" : "records")}"));
             preview.Children.Add(Text($"{LocalStamp(selectionRange.Start)} to {LocalStamp(selectionRange.End)}", secondary: true));
             preview.Children.Add(Text("The ZIP contains a reusable prompt, supporting Windows records and log excerpts. Original messages and XML can contain private information. Review the files before sharing them."));
+            foreach (var limit in bundle.CollectionLimits)
+                preview.Children.Add(Text(limit, secondary: true));
             var artifacts = demoMode ? [] : WindowsDiagnosticOriginals.Find(bundle);
             var includeOriginals = new CheckBox { Content = "Include referenced graphics dumps if accessible" };
             if (artifacts.Count > 0)

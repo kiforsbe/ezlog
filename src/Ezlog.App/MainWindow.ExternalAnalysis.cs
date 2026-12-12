@@ -86,6 +86,8 @@ public sealed partial class MainWindow
             preview.Children.Add(Text($"{destination} · {connection.Model.DisplayName}" +
                 (connection.Effort is { } effort ? $" · {effort} effort" : "")));
         preview.Children.Add(Text("The request sends selected event types, timestamps, diagnostic codes, related observations and summary statistics to OpenAI. Local names are replaced by aliases. Raw messages, XML and log files stay on this PC."));
+        foreach (var limit in bundle.CollectionLimits)
+            preview.Children.Add(Text(limit, secondary: true));
         if (evidence.OmittedRecordCount > 0)
         {
             preview.Children.Add(Text($"{evidence.OmittedRecordCount:N0} records are outside the request size limit. " +

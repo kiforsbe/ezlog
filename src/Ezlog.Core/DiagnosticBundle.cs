@@ -33,6 +33,7 @@ public sealed class DiagnosticBundle
     public required DateRange Range { get; init; }
     public required DateRange? LoadedRange { get; init; }
     public required DateTimeOffset CollectedAt { get; init; }
+    public required IReadOnlyList<string> CollectionLimits { get; init; }
     public StatisticsReport? Statistics { get; init; }
 
     public static DiagnosticBundle Create(IReadOnlyList<Incident> selected, IReadOnlyList<Incident> snapshot,
@@ -75,8 +76,28 @@ public sealed class DiagnosticBundle
         {
             Records = records, Selected = targets, Context = neighbors, Findings = findings, Coverage = coverage,
             SystemContext = systemContext, Range = range, LoadedRange = loadedRange, CollectedAt = collectedAt,
+            CollectionLimits = DescribeCollectionLimits(range, loadedRange, collectedAt),
             Statistics = statistics
         };
+    }
+
+    private static IReadOnlyList<string> DescribeCollectionLimits(DateRange range, DateRange? loaded, DateTimeOffset collectedAt)
+    {
+        var limits = new List<string>();
+        if (loaded is not { } queried)
+        {
+            limits.Add("There is no completed Windows Event Log history query for this selection.");
+        }
+        else
+        {
+            if (range.Start < queried.Start)
+                limits.Add("The selected interval starts before the loaded Windows Event Log history.");
+            if (range.End > queried.End && collectedAt > queried.End)
+                limits.Add("The loaded Windows Event Log history stops before the end of the selected interval.");
+        }
+        if (range.End > collectedAt)
+            limits.Add("Part of the selected interval was still in the future at collection time.");
+        return limits;
     }
 
     private static bool IsNearby(DateTimeOffset[] sorted, DateTimeOffset time)
@@ -109,7 +130,7 @@ public sealed class DiagnosticBundle
             prompt.WriteLine();
             prompt.WriteLine(AnalysisInstructions);
             prompt.WriteLine();
-            prompt.WriteLine("Read `manifest.json` for the selection and source coverage. " +
+            prompt.WriteLine("Read `manifest.json` for the selection, its collection limits, and coverage by Windows log. " +
                 "For every cited evidence ID, look it up in `evidenceIndex`, open the listed log file, and find the entry with the same `reference`. " +
                 "Use that entry's Windows channel, record number, timestamp and original contents to verify the citation.");
             prompt.WriteLine("If the manifest lists CBS excerpts or original artifacts, use their linked evidence IDs to match them to the Windows records.");
@@ -129,7 +150,7 @@ public sealed class DiagnosticBundle
             JsonSerializer.Serialize(manifest, new
             {
                 FormatVersion = 1,
-                CollectedAt, Range, LoadedRange, SystemContext, Coverage,
+                CollectedAt, Range, LoadedRange, SystemContext, Coverage, CollectionLimits,
                 Selected = Selected.Select(Describe),
                 Context = Context.Select(Describe),
                 Analysis = Findings.Select(item => new

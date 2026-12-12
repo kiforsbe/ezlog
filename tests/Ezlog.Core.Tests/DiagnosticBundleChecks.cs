@@ -44,14 +44,21 @@ internal static class DiagnosticBundleChecks
             [target.Key], [near.Key]) { EvidenceRecords = [historical, primary] };
         var coverage = new[] { new SourceCoverage("Application", now.AddDays(-1), null),
             new SourceCoverage("Print/Operational", null, "Channel disabled") };
+        var partialHistory = new DateRange(now.AddMinutes(-30), now.AddMinutes(-5));
         var bundle = DiagnosticBundle.Create([target, second], nearby, [finding], selection,
-            selection, coverage, ["Driver inventory at collection"], null, now);
+            partialHistory, coverage, ["Driver inventory at collection"], null, now);
         Check(bundle.Records.Select(item => item.Record.RecordId).Order().SequenceEqual([1L, 2L, 3L, 5L, 8L, 9L]),
             "scope excludes unrelated and cross-boot records, includes the boundary and linked historical evidence once");
         var reference = bundle.Records.Single(item => item.Record == primary).Reference;
         var single = DiagnosticBundle.Create([target], nearby, [], selection, selection, coverage, [], null, now);
         Check(single.Records.Single(item => item.Record == primary).Reference == reference,
             "evidence references remain stable across incident and series bundles");
+        Check(bundle.CollectionLimits.Count == 3 && single.CollectionLimits.Count == 1 &&
+            single.CollectionLimits[0].Contains("in the future", StringComparison.Ordinal),
+            "the analysis distinguishes earlier unloaded history, a history cutoff, and time that has not elapsed");
+        using var shared = JsonDocument.Parse(DiagnosticCloudEvidence.Create(bundle).Json);
+        Check(shared.RootElement.GetProperty("collectionLimits").EnumerateArray().Select(item => item.GetString())
+            .SequenceEqual(bundle.CollectionLimits), "analysis receives the same limits as the local preview");
         using var buffer = new MemoryStream();
         bundle.WriteArchive(buffer, originalArtifacts:
         [
@@ -76,6 +83,8 @@ internal static class DiagnosticBundleChecks
             archive.GetEntry("originals/001.dmp")?.Length == 3 && archive.Entries.Count(item => item.FullName.StartsWith("originals/")) == 1,
             "available opted-in artifacts are exported and inaccessible or out-of-scope originals are omitted");
         using var manifestJson = JsonDocument.Parse(manifest);
+        Check(manifestJson.RootElement.GetProperty("collectionLimits").EnumerateArray().Select(item => item.GetString())
+            .SequenceEqual(bundle.CollectionLimits), "the offline manifest carries the same history limits");
         var cited = manifestJson.RootElement.GetProperty("analysis")[0].GetProperty("evidence").EnumerateArray()
             .Select(item => item.GetString()).ToArray();
         Check(cited.SequenceEqual(bundle.Records.Where(item => item.Record == primary || item.Record == near || item.Record == historical)
