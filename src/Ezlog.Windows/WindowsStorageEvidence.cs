@@ -18,6 +18,11 @@ internal sealed class WindowsStorageEvidence
     // drive in the final PD segment. Other providers and ID representations are skipped.
     private const string Query = """
         $ErrorActionPreference = 'Stop'
+        $PSModuleAutoLoadingPreference = 'None'
+        $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+        foreach ($module in 'Microsoft.PowerShell.Utility', 'CimCmdlets', 'Storage') {
+            Import-Module -Name ([IO.Path]::Combine($env:PSModulePath, $module, "$module.psd1"))
+        }
         $driveKeys = Get-PhysicalDisk | ForEach-Object {
             $match = [regex]::Match($_.ObjectId, '\\SPACES_PhysicalDisk\.ObjectId="\{[a-fA-F0-9-]{36}\}:PD:\{(?<drive>[a-fA-F0-9-]{36})\}"$')
             if ($match.Success) {

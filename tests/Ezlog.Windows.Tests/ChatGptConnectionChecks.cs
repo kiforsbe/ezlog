@@ -33,7 +33,12 @@ internal static class ChatGptConnectionChecks
                     "Migrating the catalog preserves the host ID and saves the current version.");
             }
             provider.InvalidState = true;
-            await Reject(() => connection.SignInAsync(null), "The callback must have the pending state.");
+            using (var expired = new CancellationTokenSource())
+            {
+                provider.InvalidCallbackRejected = () => expired.CancelAfter(TimeSpan.FromMilliseconds(150));
+                await ExpectCancellation(connection.SignInAsync(null, expired.Token));
+                provider.InvalidCallbackRejected = null;
+            }
             Check(provider.Exchanges == 0, "Invalid callback state must not exchange a code.");
             provider.InvalidState = false;
             provider.WrongAudience = true;
@@ -137,6 +142,7 @@ internal static class ChatGptConnectionChecks
         internal string Client { get; set; } = "oaiapp_fake";
         internal string Subject { get; set; } = "account";
         internal bool InvalidState { get; set; }
+        internal Action? InvalidCallbackRejected { get; set; }
         internal bool WrongAudience { get; set; }
         internal bool WrongNonce { get; set; }
         internal bool BadSignature { get; set; }
@@ -173,6 +179,8 @@ internal static class ChatGptConnectionChecks
             using var response = await browser.GetAsync($"{callback}?code=one-time-code&state={state}&client_id={Client}", token);
             Check(response.StatusCode == (InvalidState ? HttpStatusCode.BadRequest : HttpStatusCode.OK),
                 "The callback reports invalid state without exchanging the code.");
+            if (InvalidState)
+                InvalidCallbackRejected?.Invoke();
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

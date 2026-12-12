@@ -62,7 +62,7 @@ internal static class ChatGptLoopback
                 {
                     await ReplyAsync(stream, "400 Bad Request", "This callback does not match the pending ezlog sign-in.", connectionLimit.Token)
                         .ConfigureAwait(false);
-                    throw new ChatGptConnectionException("The ChatGPT callback did not match the sign-in attempt.");
+                    continue;
                 }
 
                 await ReplyAsync(stream, "200 OK", "Return to ezlog to see the result of your ChatGPT sign-in.", connectionLimit.Token)
