@@ -7,10 +7,10 @@ namespace Ezlog.App;
 
 public sealed partial class MainWindow
 {
-    private enum DashboardPage { Timeline, Statistics, Settings }
+    private enum DashboardPage { Timeline, Statistics, Settings, Analysis }
 
     private sealed record NavigationEntry(DashboardPage Page, DrillFilter? Filter, string Search, string? TimelineKey,
-        StatisticRowKey? StatisticKey, IReadOnlySet<string>? Topics, IReadOnlySet<IncidentSeverity>? Severities);
+        StatisticRowKey? StatisticKey, IReadOnlySet<string>? Topics, IReadOnlySet<IncidentSeverity>? Severities, AnalysisReport? Report);
 
     private readonly Stack<NavigationEntry> backHistory = new();
     private readonly Stack<NavigationEntry> forwardHistory = new();
@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 
     private NavigationEntry CapturePage() => new(currentPage, drill, SearchBox.Text,
         pendingTimelineKey ?? (TimelineList.SelectedItem as TimelineRow)?.Incident.Key,
-        statisticsSelection, selectedTopics, selectedSeverities);
+        statisticsSelection, selectedTopics, selectedSeverities, currentPage == DashboardPage.Analysis ? analysisReport : null);
 
     private void NavigateTo(DashboardPage page, Action? prepare = null)
     {
@@ -55,6 +55,8 @@ public sealed partial class MainWindow
         TimelineList.SelectedItem = null;
         pendingTimelineKey = destination.TimelineKey;
         statisticsSelection = destination.StatisticKey;
+        if (destination.Page == DashboardPage.Analysis)
+            analysisReport = destination.Report;
         if (statisticsSelection is { IsGroup: false } contributor)
             expandedGroups.Add(contributor.GroupLabel);
 

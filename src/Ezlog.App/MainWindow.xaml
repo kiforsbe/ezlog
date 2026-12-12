@@ -41,7 +41,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="PageHeading" Text="Timeline" Style="{StaticResource TitleTextBlockStyle}"
-                            AutomationProperties.HeadingLevel="Level1" />
+                            AutomationProperties.HeadingLevel="Level1" TextWrapping="Wrap" />
                         <Button x:Name="MarkButton" Grid.Column="1" Click="MarkButton_Click"
                             VerticalAlignment="Center" ToolTipService.ToolTip="Add a local marker at the current time">
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -49,6 +49,23 @@
                                 <TextBlock Text="Mark this moment" />
                             </StackPanel>
                         </Button>
+                        <StackPanel x:Name="AnalysisActions" Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                            VerticalAlignment="Center" Visibility="Collapsed">
+                            <Button Click="ExportAnalysisReport_Click" AutomationProperties.Name="Export"
+                                ToolTipService.ToolTip="Save a standalone HTML report">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE74E;" FontSize="16" />
+                                    <TextBlock Text="Export" />
+                                </StackPanel>
+                            </Button>
+                            <Button Click="PrintAnalysisReport_Click" AutomationProperties.Name="Print"
+                                ToolTipService.ToolTip="Print or choose Microsoft Print to PDF">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE749;" FontSize="16" />
+                                    <TextBlock Text="Print" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </Grid>
                     <Grid x:Name="DashboardFilters" ColumnSpacing="8">
                         <Grid.RowDefinitions>
@@ -230,6 +247,10 @@
                         <StackPanel x:Name="SettingsContent" Spacing="12" />
                     </Grid>
                 </ScrollViewer>
+                <ScrollViewer x:Name="AnalysisPage" Grid.Row="1" Visibility="Collapsed" Padding="24,0,24,24"
+                    AutomationProperties.Name="Diagnostic analysis report">
+                    <StackPanel x:Name="AnalysisContent" MaxWidth="960" Spacing="12" />
+                </ScrollViewer>
                 <Grid x:Name="DashboardStatus" Grid.Row="2" ColumnSpacing="12" Padding="24,8" MinHeight="44"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid.ColumnDefinitions>
@@ -246,5 +267,7 @@
                 </Grid>
             </Grid>
         </NavigationView>
+        <Canvas x:Name="AnalysisPrintCanvas" Grid.RowSpan="2" Width="0" Height="0" IsHitTestVisible="False"
+            AutomationProperties.AccessibilityView="Raw" />
     </Grid>
 </Window>

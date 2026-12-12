@@ -57,7 +57,11 @@ public sealed partial class MainWindow : Window
             new PointerEventHandler(Navigation_PointerPressed), handledEventsToo: true);
         RangeBox.SelectedIndex = acceptedRangeIndex;
         Navigation.SelectedItem = TimelineNavigation;
-        Closed += (_, _) => StopCollection();
+        Closed += (_, _) =>
+        {
+            analysisReportPrinter?.Dispose();
+            StopCollection();
+        };
     }
 
     private void Workspace_Loaded(object sender, RoutedEventArgs e)
@@ -72,7 +76,7 @@ public sealed partial class MainWindow : Window
 
     private void Navigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (!ready)
+        if (!ready || args.SelectedItem is null)
             return;
 
         NavigateTo(args.IsSettingsSelected ? DashboardPage.Settings :
@@ -82,20 +86,30 @@ public sealed partial class MainWindow : Window
     private void ShowPage(DashboardPage page)
     {
         currentPage = page;
+        var showingAnalysis = page == DashboardPage.Analysis;
         showingSettings = page == DashboardPage.Settings;
         showingStatistics = page == DashboardPage.Statistics;
         Navigation.SelectedItem = page switch
         {
             DashboardPage.Statistics => StatisticsNavigation,
             DashboardPage.Settings => Navigation.SettingsItem,
+            DashboardPage.Analysis => null,
             _ => TimelineNavigation
         };
-        TimelinePage.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
+        TimelinePage.Visibility = page == DashboardPage.Timeline ? Visibility.Visible : Visibility.Collapsed;
         StatisticsPage.Visibility = showingStatistics ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = showingSettings ? Visibility.Visible : Visibility.Collapsed;
-        DashboardFilters.Visibility = DashboardStatus.Visibility = showingSettings ? Visibility.Collapsed : Visibility.Visible;
-        MarkButton.Visibility = showingStatistics || showingSettings ? Visibility.Collapsed : Visibility.Visible;
+        AnalysisPage.Visibility = AnalysisActions.Visibility = showingAnalysis ? Visibility.Visible : Visibility.Collapsed;
+        DashboardFilters.Visibility = DashboardStatus.Visibility = showingSettings || showingAnalysis ? Visibility.Collapsed : Visibility.Visible;
+        MarkButton.Visibility = TimelinePage.Visibility;
         SearchBox.Visibility = showingStatistics ? Visibility.Collapsed : Visibility.Visible;
+        if (showingAnalysis)
+        {
+            PageHeading.Text = "Diagnostic analysis";
+            FilterChip.Visibility = CustomRangeText.Visibility = Visibility.Collapsed;
+            ShowAnalysisReport();
+            return;
+        }
         if (showingSettings)
         {
             PageHeading.Text = "Settings";
@@ -154,7 +168,7 @@ public sealed partial class MainWindow : Window
 
     private void RefreshVisiblePage()
     {
-        if (showingSettings)
+        if (showingSettings || currentPage == DashboardPage.Analysis)
             return;
 
         if (showingStatistics)

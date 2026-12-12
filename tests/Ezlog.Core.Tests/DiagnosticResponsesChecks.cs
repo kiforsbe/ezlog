@@ -100,6 +100,49 @@ internal static class DiagnosticResponsesChecks
                 "a completed validated delta stream returns its ranked record-backed cause");
         }
 
+        var researchReply = new Reply(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var root = body.RootElement;
+            Check(root.GetProperty("tool_choice").GetString() == "required" &&
+                root.GetProperty("tools")[0].GetProperty("type").GetString() == "web_search",
+                "diagnostic research requires the web search tool");
+            return Sse(Frame(new
+            {
+                type = "response.completed",
+                response = new
+                {
+                    status = "completed",
+                    output = new object[]
+                    {
+                        new { type = "web_search_call", status = "completed", action = new { type = "search",
+                            sources = new[] { new { url = "https://learn.microsoft.com/windows/" }, new { url = "https://support.microsoft.com/windows" } } } },
+                        new { type = "message", role = "assistant", content = new[] { new
+                        {
+                            type = "output_text", text = output, annotations = new[]
+                            {
+                                new { type = "url_citation", url = "https://learn.microsoft.com/windows/", title = "Windows guidance" },
+                                new { type = "url_citation", url = "javascript:alert(1)", title = "Invalid link" }
+                            }
+                        } } }
+                    }
+                }
+            }));
+        });
+        using (var http = new HttpClient(researchReply))
+        {
+            var result = await new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan, Token,
+                model, "{}", Allowed, research: true);
+            Check(result.WebSearchPerformed && result.WebSources is [{ Cited: true, Title: "Windows guidance" }, { Cited: false }] &&
+                result.RankedCauses is [{ EvidenceReferences: [Evidence] }],
+                "the result validates actual search, prefers cited URLs, removes unsafe URLs and retains local evidence");
+        }
+        using (var http = new HttpClient(new Reply((_, _) => Task.FromResult(Sse(Completed(output))))))
+        {
+            await RejectCore(() => new DiagnosticResponsesClient(http).AnalyzeAsync(DiagnosticConnectionKind.ChatGptPlan,
+                Token, model, "{}", Allowed, research: true), DiagnosticResponseError.ResearchUnavailable);
+        }
+
         var api = new Reply(async (request, token) =>
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
