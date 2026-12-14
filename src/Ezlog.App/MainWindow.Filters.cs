@@ -23,6 +23,8 @@ public sealed partial class MainWindow
         setSeverityFilter = BuildFilter(SeverityBox, "Severity", "All severities",
             Enum.GetValues<IncidentSeverity>().Reverse().Select(severity => (severity, severity.ToString())),
             values => selectedSeverities = values);
+        setTopicFilter(Topics.Where(topic => topic.Category != Categories.WindowsReporting)
+            .Select(topic => topic.Category).ToHashSet());
     }
 
     private Action<IReadOnlySet<T>?> BuildFilter<T>(DropDownButton button, string name, string allLabel,

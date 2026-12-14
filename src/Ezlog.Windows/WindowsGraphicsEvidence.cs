@@ -42,11 +42,14 @@ internal sealed class WindowsGraphicsEvidence(bool live = false)
             new("Microsoft-Windows-Power-Troubleshooter", 1),
             new("Microsoft-Windows-Resource-Exhaustion-Detector", 2004));
         var application = new WindowsLogQuery("Application", new WindowsLogQuery.Provider("Application Error", 1000));
+        var kernelReports = new WindowsLogQuery(GraphicsReportEvidence.KernelReportChannel,
+            new WindowsLogQuery.Provider(GraphicsReportEvidence.KernelReportProvider, 1002));
         var records = new List<CoreEventRecord>();
         var systemLimitation = ReadLog(system, window, RecordLimit, records, cancellationToken);
         var applicationLimitation = ReadLog(application, new(capture.AddMinutes(-1), capture.AddMinutes(2)), 24,
             records, cancellationToken);
-        var limitation = string.Join(" ", new[] { systemLimitation, applicationLimitation }.OfType<string>());
+        var kernelLimitation = ReadLog(kernelReports, new(capture, capture.AddMinutes(1)), 24, records, cancellationToken);
+        var limitation = string.Join(" ", new[] { systemLimitation, applicationLimitation, kernelLimitation }.OfType<string>());
         return new(capture, records, limitation.Length == 0 ? null : limitation);
     }
 

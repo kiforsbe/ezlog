@@ -19,6 +19,11 @@ internal static partial class EventCatalog
             return WindowsReport(record);
         }
 
+        if (GraphicsReportEvidence.ReadKernelCaptureName(record) is { } captureFile)
+            return Make(record, Categories.Display, "Graphics diagnostic", "Windows captured a graphics diagnostic",
+                Describe("Windows saved diagnostic data from the graphics subsystem.", ("Diagnostic file", captureFile)),
+                "live-kernel:capture", "Graphics diagnostic");
+
         if (AppDeploymentEvent(record) is { } deployment)
             return deployment;
 
@@ -132,6 +137,9 @@ internal static partial class EventCatalog
     {
         var description = DescribePrintOrProtectionEvidence(incident.Description, records);
         description = DescribeNetworkDeviceEvidence(records, description);
+        if (GraphicsReportEvidence.ReadKernelCaptureName(records[0]) is not null &&
+            records.Skip(1).FirstOrDefault(IsGraphicsWindowsReport) is { } report)
+            description = Describe(description, ("Diagnostic code from matching Windows report", HexCode(Field(report, "P1"))));
         if (incident.Kind == "App crash" && records.Select(ReadRuntimeFailure).OfType<RuntimeFailure>().FirstOrDefault() is { } runtime)
             description = Describe(description, ("Managed exception", runtime.Exception), (".NET version", runtime.Version),
                 ("Exception HRESULT", runtime.HResult));
@@ -166,25 +174,40 @@ internal static partial class EventCatalog
     {
         var executable = Field(record, "AppPath", "ExeFileName");
         var name = FileName(Field(record, "AppName")) ?? FileName(executable);
-        var id = Identity("app", executable ?? name);
+        var host = ProcessHost.DisplayName(name);
+        var workload = host is null ? null : record.HostedWorkload;
+        var subject = workload?.Name ?? host ?? name;
+        var id = workload?.Identity ?? Identity("app", executable ?? name);
         var hung = kind == "App hang";
-        var title = name is null
+        var title = subject is null
             ? (hung ? "An app stopped responding" : "An app closed unexpectedly")
-            : $"{name} {(hung ? "stopped responding" : "closed unexpectedly")}";
+            : $"{subject} {(hung ? "stopped responding" : "closed unexpectedly")}";
+        if (workload?.Name is not null)
+            title += $" · {host}";
         var exceptionValue = Field(record, "ExceptionCode");
         var exception = HexCode(exceptionValue, "X8") ?? exceptionValue;
-        var description = Describe(hung ? "The app stopped responding to Windows."
-                : "The app closed unexpectedly.",
+        var summary = host is null ? (hung ? "The app stopped responding to Windows." : "The app closed unexpectedly.")
+            : $"{host} {(hung ? "stopped responding" : "closed unexpectedly")}.";
+        if (workload?.Name is { } target)
+            summary += $" The process was running {target}.";
+        else if (workload?.Kind == "Inline code")
+            summary += " The process was running inline code.";
+        else if (host is not null)
+            summary += $" Windows did not identify the {(Equal(name ?? "", "dllhost.exe") ? "hosted COM component" : "hosted workload")}.";
+        var description = Describe(summary,
+            ("Host executable", host is null ? null : name),
+            ("Hosted workload", workload?.Name is { } label ? $"{label} ({workload.Kind})" : null),
+            ("COM application ID", workload?.ComAppId?.ToString("B")),
+            ("Workload evidence", workload?.Evidence),
             ("App version", Field(record, "AppVersion")), ("Faulting module", FileName(Field(record, "ModuleName"))),
             ("Exception code", exception == "0xC0000005" ? $"{exception} (access violation)" : exception),
             ("Hang type", Field(record, "HangType")));
-        return Make(record, Categories.Apps, kind, title, description, id, name);
+        return Make(record, Categories.Apps, kind, title, description, id, subject);
     }
 
     private static Incident Update(EventRecord record)
     {
         var update = Field(record, "updateTitle");
-        var kb = update is null ? null : KnowledgeBasePattern().Match(update).Value;
         var kind = record.Id switch
         {
             19 => "Update installed",
@@ -193,9 +216,7 @@ internal static partial class EventCatalog
         };
         var key = UpdateIdentity(record);
         var package = PackageLabels.StorePackageName(update);
-        var title = string.IsNullOrEmpty(kb)
-            ? DisplayLabel(PackageLabels.FriendlyName(package, record.InstalledPackageDisplayName) ?? update)
-            : kb.ToUpperInvariant();
+        var title = DisplayLabel(PackageLabels.FriendlyName(package, record.InstalledPackageDisplayName) ?? update);
         var error = Field(record, "errorCode");
         var summary = record.Id switch
         {
@@ -206,8 +227,23 @@ internal static partial class EventCatalog
         };
         return Make(record, Categories.Updates, kind,
             title is null ? $"Windows {char.ToLowerInvariant(kind[0])}{kind[1..]}" : $"{kind} · {title}",
-            Describe(summary, (package is null ? "Update" : "Store update identifier", update), ("Error code", error)),
+            Describe(summary, ("What this update does", DisplayLabel(record.UpdateDetails?.Description, 2000)),
+                (package is null ? "Update" : "Store update identifier", update), ("Error code", error),
+                ("Update description", record.UpdateDetails is { Description: null or "" }
+                    ? "The available Windows Update history did not provide a description for this exact revision." : null)),
             key, title);
+    }
+
+    internal static Uri? MicrosoftUpdateLink(EventRecord record)
+    {
+        if (!IsUpdate(record))
+            return null;
+        if (record.UpdateDetails?.SupportUrl is { } support)
+            return support;
+        var title = Field(record, "updateTitle");
+        return title is not null && KnowledgeBasePattern().Match(title) is { Success: true } kb
+            ? new Uri($"https://www.catalog.update.microsoft.com/Search.aspx?q={kb.Value.ToUpperInvariant()}")
+            : null;
     }
 
     private static Incident? SystemEvent(EventRecord record)

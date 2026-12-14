@@ -21,14 +21,15 @@ public sealed record IncidentDescription(string Summary, string? Affected, strin
         var summary = lines.FirstOrDefault() ?? incident.Kind;
         var details = lines.Skip(1).ToArray();
         var affected = incident.EntityName;
-        var context = affected is not null && !Headline(incident).Contains(affected, StringComparison.OrdinalIgnoreCase)
+        var context = affected is not null && !IsEarlierGraphicsCapture(incident) &&
+            !Headline(incident).Contains(affected, StringComparison.OrdinalIgnoreCase)
             ? affected : null;
         var clue = incident.Kind switch
         {
             "App crash" => details.FirstOrDefault(line => line.StartsWith("Faulting module:", StringComparison.Ordinal))
                 ?? details.FirstOrDefault(line => line.StartsWith("Exception code:", StringComparison.Ordinal))
                 ?? details.FirstOrDefault() ?? "The app stopped unexpectedly.",
-            "App hang" => "The app stopped responding to Windows.",
+            "App hang" => summary,
             "Wi-Fi disconnected" or "Wi-Fi connection failed" => details.FirstOrDefault(line =>
                 line.StartsWith("Reported reason:", StringComparison.Ordinal)) ?? summary,
             "USB connected" or "USB disconnected" => "Detected while ezlog was open.",
@@ -37,4 +38,9 @@ public sealed record IncidentDescription(string Summary, string? Affected, strin
         var preview = context is null ? clue : $"{context} · {clue}";
         return new(summary, affected, preview, details);
     }
+
+    public static bool IsEarlierGraphicsCapture(Incident incident) => IncidentAnalysis.IsDelayedGraphicsReport(incident);
+
+    public static Uri? MicrosoftUpdateLink(Incident incident) =>
+        incident.Records.Select(EventCatalog.MicrosoftUpdateLink).OfType<Uri>().FirstOrDefault();
 }

@@ -47,6 +47,8 @@ public static partial class IncidentAnalysis
         foreach (var target in selected.OrderBy(item => item.Timestamp))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (target.Category == Categories.WindowsReporting)
+                continue;
             observations.AddRange(GraphicsCauses(target));
             observations.AddRange(AppDeploymentCauses(target));
             observations.AddRange(NetworkDeviceCauses(target));
@@ -219,7 +221,7 @@ public static partial class IncidentAnalysis
     }
 
     private static bool IsReportReplay(Incident item) =>
-        item.IsRepeatedReport || IsDelayedGraphicsReport(item);
+        item.Category == Categories.WindowsReporting || item.IsRepeatedReport || IsDelayedGraphicsReport(item);
 
     private static SymptomArea? AreaOf(string category) => category switch
     {

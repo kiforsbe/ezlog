@@ -102,8 +102,23 @@ internal static class AppDeploymentChecks
             Update("9NBLGGH4NNS1-Microsoft.DesktopAppInstaller").Title == "Update installed · App Installer",
             "Known package identities get readable names even when package metadata is unavailable or still technical");
         Expect(Update("9NRZT3Q9R3DL-Unknown.Product").Title == "Update installed · Unknown.Product" &&
-            Update("Example Security Update (KB1234567)").Title == "Update installed · KB1234567",
+            Update("Example Security Update (KB1234567)").Title == "Update installed · Example Security Update (KB1234567)",
             "An unknown package retains its package name and ordinary Windows updates keep their KB number");
+
+        var update = Update("Example Security Update (KB1234567)");
+        const string summary = "Improves certificate validation for signed drivers.";
+        var support = new Uri("https://support.microsoft.com/help/1234567");
+        var enriched = update.Records.Single() with { UpdateDetails = new(summary, support) };
+        var refreshed = IncidentBuilder.RefreshDiagnosticEvidence([update], [update], [enriched]).Selected.Single();
+        Expect(refreshed.Key == update.Key && IncidentDescription.MicrosoftUpdateLink(refreshed) == support &&
+            IncidentDescription.Create(refreshed).Details.Contains($"What this update does: {summary}"),
+            "An arbitrary update displays its exact revision's description and support link without changing the event identity");
+
+        var missing = enriched with { UpdateDetails = new(null, null) };
+        refreshed = IncidentBuilder.RefreshDiagnosticEvidence([update], [update], [missing]).Selected.Single();
+        Expect(IncidentDescription.MicrosoftUpdateLink(refreshed)?.Query == "?q=KB1234567" &&
+            IncidentDescription.Create(refreshed).Details.Any(detail => detail.Contains("did not provide a description", StringComparison.Ordinal)),
+            "An update with missing history explains the missing description and still links to its Microsoft Catalog entry");
     }
 
     private static void Expect(bool condition, string message)

@@ -5,7 +5,8 @@ internal static class GraphicsDiagnosisChecks
     public static void Run()
     {
         var capture = new DateTimeOffset(2026, 8, 4, 16, 45, 0, TimeSpan.Zero);
-        var logged = capture.AddMonths(4);
+        var logged = capture.AddSeconds(15);
+        var replayTime = capture.AddMonths(4);
         const string reportId = "b50a1cad-a27a-44b7-9bc4-5c452ec642c0";
         const string files = @"\\?\C:\Windows\LiveKernelReports\WATCHDOG\WATCHDOG-20260804-1645.dmp";
         var report = new EventRecord("Application", "Windows Error Reporting", 1001, 0, 1, logged,
@@ -16,7 +17,7 @@ internal static class GraphicsDiagnosisChecks
         var error = new EventRecord("System", "nvlddmkm", 13, 0, 2, capture.AddSeconds(-4),
             new Dictionary<string, string> { ["param3"] = "Graphics SM Warp Exception: Misaligned Address" });
         var replayTimeWake = new EventRecord("System", "Microsoft-Windows-Kernel-Power", 107, 0, 3,
-            logged.AddSeconds(-5), new Dictionary<string, string>());
+            replayTime.AddSeconds(-5), new Dictionary<string, string>());
         var range = new DateRange(logged.AddDays(-7), logged.AddSeconds(1));
 
         if (GraphicsReportEvidence.ReadCaptureHint(report, TimeZoneInfo.Utc) != capture)
@@ -76,5 +77,26 @@ internal static class GraphicsDiagnosisChecks
         var rootPort = IncidentBuilder.Build([unknown with { GraphicsEvidence = new(capture, [bridge], null) }]).Single();
         if (IncidentAnalysis.Analyze([rootPort], [rootPort], range).Count != 0)
             throw new InvalidOperationException("A root port does not identify a display endpoint.");
+
+        var original = new EventRecord(GraphicsReportEvidence.KernelReportChannel, GraphicsReportEvidence.KernelReportProvider,
+            1002, 0, 7, capture.AddSeconds(12), new Dictionary<string, string>
+            {
+                ["ReportId"] = "WATCHDOG-20260804-1645.dmp", ["ComponentName"] = "WATCHDOG", ["Status"] = "0"
+            });
+        var replay = report with { RecordId = 8, Timestamp = replayTime, GraphicsEvidence = new(capture, [original, error], null) };
+        var replayAgain = replay with { RecordId = 9, Timestamp = replayTime.AddHours(4) };
+        var activity = IncidentBuilder.Build([report, replay, replayAgain]);
+        var replayEntry = activity.Single(item => item.Key == replay.Key);
+        var recent = new DateRange(replayTime, replayTime.AddDays(1));
+        if (activity.Count != 3 || replayEntry.Category != Categories.WindowsReporting ||
+            replayEntry.OriginalGraphicsCaptureKey != original.Key ||
+            IncidentSeverityClassifier.Classify(replayEntry) != IncidentSeverity.Information ||
+            IncidentStatistics.Build(activity, recent, Categories.Display, null, TimeZoneInfo.Utc).Count != 0 ||
+            IncidentStatistics.Build(activity, range, Categories.Display, null, TimeZoneInfo.Utc).Count != 1)
+            throw new InvalidOperationException("Queue processing is informational and links to the original capture without increasing Display counts.");
+
+        var unverified = IncidentBuilder.Build([replay with { GraphicsEvidence = new(capture, [error], null) }]).Single();
+        if (unverified.Category != Categories.WindowsReporting || unverified.OriginalGraphicsCaptureKey is not null)
+            throw new InvalidOperationException("An old capture reference without the original record cannot create a confirmed capture or link.");
     }
 }

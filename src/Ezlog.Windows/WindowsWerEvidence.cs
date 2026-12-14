@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Globalization;
 using Ezlog.Core;
 
 namespace Ezlog.Windows;
@@ -9,6 +10,7 @@ internal sealed class WindowsWerEvidence
     private const int FilenameCharacterLimit = 32_768;
     private const int InsufficientBuffer = unchecked((int)0x8007007A);
     private Dictionary<(Guid Id, string Type), WerReportEvidence> matches = [];
+    private readonly Dictionary<(Guid Id, string Path), (WerReportEvidence? Evidence, bool Denied)> storedReports = [];
     private DateTimeOffset expires;
 
     internal EventRecord Enrich(EventRecord record, CancellationToken cancellationToken)
@@ -21,12 +23,83 @@ internal sealed class WindowsWerEvidence
         if (DateTimeOffset.UtcNow >= expires)
         {
             matches = ReadStores(cancellationToken);
+            storedReports.Clear();
             expires = DateTimeOffset.UtcNow.AddSeconds(30);
         }
 
-        return matches.TryGetValue((id, type.ToUpperInvariant()), out var evidence) && evidence.Created <= record.Timestamp
-            ? record with { WerEvidence = evidence }
-            : record;
+        if (matches.TryGetValue((id, type.ToUpperInvariant()), out var evidence) && evidence.Created <= record.Timestamp)
+            record = record with { WerEvidence = evidence };
+
+        if (!type.Equals("AppTermFailureEvent", StringComparison.OrdinalIgnoreCase) || record.WerEvidence?.Application is not null ||
+            !record.Fields.TryGetValue("StorePath", out var path))
+            return record;
+
+        if (!storedReports.TryGetValue((id, path), out var stored))
+            storedReports[(id, path)] = stored = ReadStoredReport(path, id, type, cancellationToken);
+        return record with
+        {
+            WerEvidence = stored.Evidence is { } exact && exact.Created <= record.Timestamp ? exact : record.WerEvidence,
+            WerReportAccessDenied = stored.Denied
+        };
+    }
+
+    private static (WerReportEvidence? Evidence, bool Denied) ReadStoredReport(string path, Guid reportId, string type,
+        CancellationToken token)
+    {
+        const int reportLimit = 128 * 1024;
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            path = path[4..];
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Microsoft", "Windows", "WER");
+        var store = new[] { Path.Combine(root, "ReportQueue"), Path.Combine(root, "ReportArchive") }
+            .FirstOrDefault(candidate => path.StartsWith(candidate + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        if (store is null)
+            return default;
+
+        var folderName = path[(store.Length + 1)..];
+        if (folderName.Length is 0 or > 255 || !folderName.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-'))
+            return default;
+        var folder = Path.Combine(store, folderName);
+        var file = Path.Combine(folder, "Report.wer");
+        try
+        {
+            foreach (var item in new[] { root, store, folder, file })
+                if ((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0)
+                    return default;
+            using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > reportLimit)
+                return default;
+            using var reader = new StreamReader(stream);
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            while (reader.ReadLine() is { } line)
+            {
+                token.ThrowIfCancellationRequested();
+                var separator = line.IndexOf('=');
+                if (separator > 0 && line[..separator] is var key &&
+                    key is "ReportIdentifier" or "EventType" or "EventTime" or "AppPath" or "AppName" &&
+                    !fields.TryAdd(key, line[(separator + 1)..]))
+                    return default;
+            }
+            if (!Guid.TryParse(fields.GetValueOrDefault("ReportIdentifier"), out var id) || id != reportId ||
+                !type.Equals(fields.GetValueOrDefault("EventType"), StringComparison.OrdinalIgnoreCase) ||
+                !long.TryParse(fields.GetValueOrDefault("EventTime"), NumberStyles.None, CultureInfo.InvariantCulture, out var time) ||
+                time <= 0 || time > DateTimeOffset.MaxValue.ToFileTime())
+                return default;
+
+            var name = fields.GetValueOrDefault("AppPath")?.Split('\\', '/').LastOrDefault();
+            if (string.IsNullOrWhiteSpace(name))
+                name = fields.GetValueOrDefault("AppName");
+            return (new(reportId, type, DateTimeOffset.FromFileTime(time).ToUniversalTime(),
+                string.IsNullOrWhiteSpace(name) ? null : name, false), false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (null, true);
+        }
+        catch (IOException)
+        {
+            return default;
+        }
     }
 
     private static Dictionary<(Guid, string), WerReportEvidence> ReadStores(CancellationToken cancellationToken)

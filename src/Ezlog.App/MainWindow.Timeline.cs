@@ -82,12 +82,18 @@ public sealed partial class MainWindow
         NavigateTo(DashboardPage.Timeline, () =>
         {
             ResetTimelineControls();
+            if (filter.Category is { } category && selectedTopics is { } existingTopics && !existingTopics.Contains(category))
+            {
+                syncingControls = true;
+                setTopicFilter(existingTopics.Append(category).ToHashSet());
+                syncingControls = false;
+            }
             if (filter.Keys is { } keys && (selectedTopics is not null || selectedSeverities is not null))
             {
                 var linked = incidents.Where(item => keys.Contains(item.Key)).ToArray();
                 syncingControls = true;
                 if (selectedTopics is { } topics && linked.Any(item => !topics.Contains(item.Category)))
-                    setTopicFilter(null);
+                    setTopicFilter(topics.Concat(linked.Select(item => item.Category)).ToHashSet());
                 if (selectedSeverities is { } severities && linked.Any(item => !IncidentSeverityClassifier.Matches(item, severities)))
                     setSeverityFilter(null);
                 syncingControls = false;
@@ -267,7 +273,9 @@ public sealed partial class MainWindow
     private void ShowTimelineDetail(Incident incident)
     {
         var detailRange = drill?.Interval ?? range;
+        var reportingActivity = incident.Category == Categories.WindowsReporting;
         var nearby = incidents.Where(item => item.Key != incident.Key
+                && item.Category != Categories.WindowsReporting
                 && (item.Timestamp - incident.Timestamp).Duration() <= NearbyWindow)
             .OrderBy(item => (item.Timestamp - incident.Timestamp).Duration()).ToArray();
         var recurrence = incident.EntityKey is null
@@ -290,30 +298,49 @@ public sealed partial class MainWindow
         panel.Children.Clear();
         var headline = IncidentDescription.Headline(incident);
         var severity = IncidentSeverityClassifier.Classify(incident);
-        panel.Children.Add(EventHeading(headline, incident.Category, incident.Kind, severity));
-        panel.Children.Add(EventMetadata(severity, $"Recorded {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"));
+        var eventHeading = EventHeading(headline, incident.Category, incident.Kind, severity);
+        panel.Children.Add(eventHeading);
+        var timeLabel = reportingActivity ? "Report processed" : "Recorded";
+        panel.Children.Add(EventMetadata(severity, $"{timeLabel} {incident.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"));
         var description = IncidentDescription.Create(incident);
         panel.Children.Add(Heading(incident.Category == Categories.Markers ? "About this marker" : "What happened"));
-        panel.Children.Add(Text(description.Summary));
+        var summary = Text(description.Summary);
+        panel.Children.Add(summary);
         if (incident.EarlierReportCount > 0)
             panel.Children.Add(Text(TimelineRow.RepeatMetadata(incident), secondary: true));
         if (description.Affected is { } affected && !headline.Contains(affected, StringComparison.OrdinalIgnoreCase))
             panel.Children.Add(Text($"Affected · {affected}"));
-        if (incident.Category != Categories.Markers)
+        if (reportingActivity)
+        {
+            foreach (var fact in description.Details)
+                panel.Children.Add(Text(fact));
+            if (incident.OriginalGraphicsCaptureKey is { } key && incidents.FirstOrDefault(item => item.Key == key) is { } original)
+                panel.Children.Add(Action("Show original event", (_, _) =>
+                    DrillTo(new[] { key }, "Original event", new DateRange(original.Timestamp, original.Timestamp.AddTicks(1)), key)));
+        }
+        else if (incident.Category != Categories.Markers)
         {
             var selected = new[] { incident };
             var findings = IncidentAnalysis.Analyze(incidents, selected, detailRange);
             var evidenceRange = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow.Add(TimeSpan.FromTicks(1)));
             AddDiagnosticActions(panel, selected, incidents, findings, evidenceRange);
-            AddAutomaticDiagnosis(panel, selected, incidents, findings, detailRange);
+            AddAutomaticDiagnosis(panel, selected, incidents, findings, detailRange, updated =>
+            {
+                if (updated.Title == incident.Title)
+                    return;
+                var heading = Heading(IncidentDescription.Headline(updated), title: true);
+                Grid.SetColumn(heading, 1);
+                eventHeading.Children[1] = heading;
+                summary.Text = IncidentDescription.Create(updated).Summary;
+            });
         }
-        if (description.Details.Count > 0 && !UsesLocalInspection(incident))
+        if (description.Details.Count > 0 && incident.Category == Categories.Markers)
         {
             panel.Children.Add(Heading("Details Windows captured"));
             foreach (var fact in description.Details)
                 panel.Children.Add(Text(fact));
         }
-        if (recurrence > 0 && incident.Category != Categories.Markers)
+        if (recurrence > 0 && incident.Category != Categories.Markers && !reportingActivity)
         {
             if (recurrence > 1)
                 panel.Children.Add(Text($"{recurrence:N0} matching events in the selected date range.", secondary: true));
@@ -357,6 +384,12 @@ public sealed partial class MainWindow
                     LoadMore();
                 panel.Children.Add(more);
             }
+        }
+
+        if (reportingActivity)
+        {
+            TimelineDetailScroll.ChangeView(null, previousScroll, null, true);
+            return;
         }
 
         var interval = new DateRange(incident.Timestamp - NearbyWindow, incident.Timestamp + NearbyWindow + TimeSpan.FromTicks(1));
@@ -588,15 +621,19 @@ public sealed class TimelineRow : INotifyPropertyChanged
             Changed(nameof(BurstVisibility));
         if (oldDisclosureName != DisclosureName)
             Changed(nameof(DisclosureName));
-        var subtitle = IncidentDescription.Create(incident).Preview;
+        var subtitle = burst is not null && incident.Category == Categories.WindowsReporting
+            ? "Expand to see the saved reports Windows processed together."
+            : IncidentDescription.Create(incident).Preview;
         if (Subtitle != subtitle)
         {
             Subtitle = subtitle;
             Changed(nameof(Subtitle));
         }
         var repeat = RepeatMetadata(incident);
-        if (repeat.Length == 0 && hasEarlierMatch)
+        if (repeat.Length == 0 && hasEarlierMatch && incident.Category != Categories.WindowsReporting)
             repeat = "Earlier events of this type";
+        if (burst is not null && incident.Category == Categories.WindowsReporting)
+            repeat = "";
         var metadata = burst is null ? repeat : repeat.Length == 0 ? FormatBurst(burst) : $"{FormatBurst(burst)} · {repeat}";
         if (Metadata != metadata)
         {
@@ -611,15 +648,17 @@ public sealed class TimelineRow : INotifyPropertyChanged
     internal static string RepeatMetadata(Incident incident) => incident.EarlierReportCount switch
     {
         0 => "",
-        1 => "Same report logged once before",
-        var count => $"Same report logged {count:N0} times before"
+        1 => "Same Windows report logged once before",
+        var count => $"Same Windows report logged {count:N0} times before"
     };
 
     private static string FormatBurst(TimelineBurst burst)
     {
         var first = burst.Incidents[^1].Timestamp.ToLocalTime();
         var last = burst.Incidents[0].Timestamp.ToLocalTime();
-        var label = $"{burst.Incidents.Count:N0} events in a row";
+        var label = burst.Incidents[0].Category == Categories.WindowsReporting
+            ? $"{burst.Incidents.Count:N0} reporting records"
+            : $"{burst.Incidents.Count:N0} events in a row";
         return first == last ? label : $"{label} · {first:HH:mm:ss}–{last:HH:mm:ss}";
     }
 

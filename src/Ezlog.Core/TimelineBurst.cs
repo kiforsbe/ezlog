@@ -59,7 +59,8 @@ public sealed record TimelineBurst(IReadOnlyList<Incident> Incidents)
         return newer.Records.FirstOrDefault() is { } first && older.Records.FirstOrDefault() is { } second
             && first.Id == second.Id && first.Version == second.Version && first.Generation == second.Generation
             && EventCatalog.Equal(first.Provider, second.Provider) && EventCatalog.Equal(first.Channel, second.Channel)
-            && first.GraphicsEvidence?.CaptureHint == second.GraphicsEvidence?.CaptureHint
+            && (newer.Category == Categories.WindowsReporting ||
+                first.GraphicsEvidence?.CaptureHint == second.GraphicsEvidence?.CaptureHint)
             && (newer.EntityKey is not null || newer.Description == older.Description);
     }
 }

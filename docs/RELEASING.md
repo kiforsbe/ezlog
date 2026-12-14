@@ -7,7 +7,7 @@ Use a Windows x64 machine with PowerShell 7.4 or newer and the [.NET SDK from gl
 ```powershell
 git submodule update --init --recursive
 ./scripts/verify.ps1 -CheckPackages
-./scripts/check-release.ps1 -Tag v0.1.1
+./scripts/check-release.ps1 -Tag v0.1.2
 ./scripts/package.ps1
 ```
 

@@ -8,6 +8,17 @@ public sealed partial record GraphicsReportEvidence(DateTimeOffset CaptureHint, 
 {
     public GraphicsDumpEvidence? Dump { get; init; }
 
+    public const string KernelReportChannel = "Microsoft-Windows-WerKernel/Operational";
+    public const string KernelReportProvider = "Microsoft-Windows-WerKernel";
+
+    internal static string? ReadKernelCaptureName(EventRecord record) =>
+        record.Id == 1002 && record.Version == 0 &&
+        EventCatalog.Equal(record.Channel, KernelReportChannel) && EventCatalog.Equal(record.Provider, KernelReportProvider) &&
+        EventCatalog.Field(record, "Status") == "0" &&
+        EventCatalog.Field(record, "ReportId") is { } file && WatchdogFilename().IsMatch(file) &&
+        EventCatalog.Field(record, "ComponentName") is { } component &&
+        file.StartsWith(component + "-", StringComparison.OrdinalIgnoreCase) ? file : null;
+
     public static string? ReadAttachmentName(EventRecord report)
     {
         var records = ReadWatchdogAttachments(report).Select(match => match.Groups["filename"].Value)
@@ -31,10 +42,7 @@ public sealed partial record GraphicsReportEvidence(DateTimeOffset CaptureHint, 
     private static IEnumerable<Match> ReadWatchdogAttachments(EventRecord report)
     {
         if (!EventCatalog.IsApplicationReport(report) ||
-            !string.Equals(EventCatalog.Field(report, "EventName"), "LiveKernelEvent", StringComparison.OrdinalIgnoreCase) ||
-            EventCatalog.Field(report, "P1") is not { } code ||
-            code.Trim().ToUpperInvariant() is not ("117" or "141" or "142" or "193" or "1A8" or "1B8"
-                or "0X117" or "0X141" or "0X142" or "0X193" or "0X1A8" or "0X1B8") ||
+            !EventCatalog.IsGraphicsWindowsReport(report) ||
             EventCatalog.Field(report, "AttachedFiles") is not { } files)
             return [];
 
@@ -45,6 +53,9 @@ public sealed partial record GraphicsReportEvidence(DateTimeOffset CaptureHint, 
     [GeneratedRegex(@"^(?:\\\\\?\\)?[A-Za-z]:\\[^\r\n]*\\LiveKernelReports\\(?<kind>WATCHDOG\d*)\\(?<filename>\k<kind>-(?<time>\d{8}-\d{4})\.dmp)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WatchdogAttachment();
+
+    [GeneratedRegex(@"\AWATCHDOG\d*-\d{8}-\d{4}\.dmp\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WatchdogFilename();
 }
 
 public sealed record GraphicsDumpEvidence(string? Image, string? Process);

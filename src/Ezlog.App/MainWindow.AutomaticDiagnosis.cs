@@ -17,18 +17,20 @@ public sealed partial class MainWindow
         !demoMode && incident.Category != Categories.Markers && incident.Records.Count > 0;
 
     private void AddAutomaticDiagnosis(StackPanel target, IReadOnlyList<Incident> selected,
-        IReadOnlyList<Incident> snapshot, IReadOnlyList<CauseFinding> findings, DateRange range)
+        IReadOnlyList<Incident> snapshot, IReadOnlyList<CauseFinding> findings, DateRange range,
+        Action<Incident>? updateEvent = null)
     {
         if (!selected.Any(UsesLocalInspection))
         {
+            AddCapturedDetails(target, selected);
             AddDiagnosis(target, selected, snapshot, findings);
             return;
         }
 
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Text("Checking related Windows evidence...", secondary: true));
-        AddDiagnosis(panel, selected, snapshot, findings);
         AddCapturedDetails(panel, selected);
+        AddDiagnosis(panel, selected, snapshot, findings);
         var started = false;
         panel.Loaded += async (_, _) =>
         {
@@ -43,9 +45,11 @@ public sealed partial class MainWindow
                 await Task.Delay(250, pending.Token);
                 var result = await InspectDiagnosisAsync(selected, snapshot, findings, range, pending.Token);
                 pending.Token.ThrowIfCancellationRequested();
+                if (result.Selected is [var refreshed])
+                    updateEvent?.Invoke(refreshed);
                 panel.Children.Clear();
-                AddDiagnosis(panel, result.Selected, result.Snapshot, result.Findings);
                 AddCapturedDetails(panel, result.Selected);
+                AddDiagnosis(panel, result.Selected, result.Snapshot, result.Findings);
                 AddInspectionDetails(panel, result.Inspections);
             }
             catch (OperationCanceledException) when (pending.IsCancellationRequested)
@@ -71,6 +75,8 @@ public sealed partial class MainWindow
                 foreach (var fact in details)
                     panel.Children.Add(Text(fact));
             }
+            if (IncidentDescription.MicrosoftUpdateLink(incident) is { } link)
+                panel.Children.Add(new HyperlinkButton { Content = "View update information from Microsoft", NavigateUri = link });
         }
     }
 

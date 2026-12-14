@@ -54,6 +54,7 @@ public sealed partial class EventIcon : UserControl
             Categories.Power => ("\uE7E8", 0xAA6516, 0x794025),
             Categories.Updates => ("\uE895", 0x375DD1, 0x25317D),
             Categories.Display => ("\uE7F4", 0x7656CE, 0x402D8E),
+            Categories.WindowsReporting => ("\uE9D9", 0x557483, 0x334A57),
             Categories.Memory => ("\uE950", 0x9656A6, 0x553683),
             Categories.Printing => ("\uE749", 0x536E8D, 0x303E68),
             Categories.Protection => ("\uEA18", 0x397B3B, 0x215B42),

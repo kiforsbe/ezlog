@@ -396,7 +396,7 @@ public sealed partial class MainWindow
 
         syncingControls = true;
         if (selectedTopics is { } topics && !topics.Contains(Categories.Markers))
-            setTopicFilter(null);
+            setTopicFilter(topics.Append(Categories.Markers).ToHashSet());
         if (!IncidentSeverityClassifier.Matches(marker, selectedSeverities))
             setSeverityFilter(null);
         syncingControls = false;

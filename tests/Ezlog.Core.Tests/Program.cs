@@ -7,6 +7,7 @@ var checks = new (string Name, Action Run)[]
     ("Repeated report entries group only with matching IDs and signatures", RepeatedReports),
     ("Timeline bursts preserve consecutive, same-source events and exact members", TimelineBursts),
     ("Event previews identify the affected item and carry useful facts", EventPreviews),
+    ("Host failures identify the actual entry point without reading its arguments as workloads", HostedWorkloadChecks.Run),
     ("Statistics groups repeated events and retains exact nearby matches", GroupedStatistics),
     ("Nearby statistics keep exact results within one boot without allocating every pair", NearbyStatisticsChecks.Run),
     ("Diagnostic reports preserve consecutive Markdown headings", AnalysisReportChecks.Run),
@@ -107,7 +108,22 @@ static void ReportDescriptions()
         "App report names the executable and fault clues while sharing stays redacted");
     Expect(incidents[6].Title == "App hang report for Contoso.Sync", "Packaged hang identifies the package");
     Expect(incidents[7].Title == "Possible memory leak in editor.exe", "Classify RADAR as a diagnostic hint");
-    Expect(incidents[8].Title == "App termination failure report", "Expose the report type even when no app is identified");
+    Expect(incidents[8].Title == "Windows could not end an unidentified app" && incidents[8].EntityName is null &&
+        IncidentDescription.Create(incidents[8]).Preview.Contains("did not identify the app", StringComparison.Ordinal),
+        "Explain that Windows could not identify the app in the Timeline and event details");
+    var reportId = Guid.Parse("47acd218-b0a2-4c62-9f75-14d089c4c805");
+    var termination = Report(14, At(2), "AppTermFailureEvent", ("ReportId", reportId.ToString()), ("P1", "unverified.exe"));
+    var namedTermination = termination with
+    {
+        WerEvidence = new(reportId, "AppTermFailureEvent", At(2), @"C:\Program Files\Example\editor.exe", true)
+    };
+    var unnamed = IncidentBuilder.Build([termination]).Single();
+    var (refreshed, _) = IncidentBuilder.RefreshDiagnosticEvidence([unnamed], [unnamed], [namedTermination]);
+    var diagnosed = refreshed.Single();
+    Expect(unnamed.EntityName is null && diagnosed.Key == unnamed.Key && diagnosed.EntityName == "editor.exe" &&
+        diagnosed.Title == "Windows could not end editor.exe" &&
+        IncidentDescription.Create(diagnosed).Details.Contains("Affected app: editor.exe"),
+        "Identify the app from an exact matching Windows report, including after automatic diagnosis refresh");
     Expect(incidents[9].Title == "browser.exe failed to start at sign-in" &&
         incidents[9].Description.Contains("0x80070002"), "Translate a reporter's operation without claiming a crash");
     Expect(incidents[10].Title == "Windows Error Reporting · ExampleDiagnostic", "Unknown signature keeps the original type");
@@ -181,8 +197,9 @@ static void TimelineBursts()
     var capture = Report(10, midnight.AddHours(2), "LiveKernelEvent", ("P1", "193"));
     var earlierCapture = capture with { RecordId = 11, GraphicsEvidence = new(midnight.AddDays(-2), [], null) };
     var laterCapture = capture with { GraphicsEvidence = new(midnight.AddDays(-1), [], null) };
-    Expect(TimelineBurst.Group(IncidentBuilder.Build([earlierCapture, laterCapture]), TimeZoneInfo.Utc).Count == 2,
-        "Different original graphics captures stay separate even when Windows logged them at exactly the same time");
+    var reportingBurst = TimelineBurst.Group(IncidentBuilder.Build([earlierCapture, laterCapture]), TimeZoneInfo.Utc).Single();
+    Expect(reportingBurst.Incidents.Count == 2 && reportingBurst.Incidents.All(item => item.Category == Categories.WindowsReporting),
+        "A queue run groups reporting activity while each saved report remains individually inspectable");
 }
 
 static void EventPreviews()

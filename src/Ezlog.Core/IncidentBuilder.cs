@@ -7,6 +7,8 @@ public static partial class IncidentBuilder
     public static IReadOnlyList<Incident> Build(IReadOnlyList<EventRecord> records)
     {
         var source = records
+            .Concat(records.SelectMany(record => record.GraphicsEvidence?.Records ?? [])
+                .Where(record => GraphicsReportEvidence.ReadKernelCaptureName(record) is not null))
             .DistinctBy(record => record.Key, StringComparer.OrdinalIgnoreCase)
             .OrderBy(record => record.Timestamp)
             .ThenBy(record => record.RecordId)
@@ -19,6 +21,7 @@ public static partial class IncidentBuilder
         var evidence = new Dictionary<string, List<EventRecord>>(StringComparer.OrdinalIgnoreCase);
         var attached = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var repeatReports = JoinProblemReports(source, primaryReports, evidence, attached);
+        var reportingActivity = JoinGraphicsCaptures(source, repeatReports, evidence, attached);
 
         JoinBootEvidence(source, evidence, attached);
         JoinSleepAndMemoryEvidence(source, evidence, attached);
@@ -31,7 +34,11 @@ public static partial class IncidentBuilder
         return source.Where(record => !attached.Contains(record.Key) && !EventCatalog.IsAppxUsageDiagnostic(record))
             .Select(record =>
             {
-                var incident = EventCatalog.Interpret(record);
+                var incident = reportingActivity.TryGetValue(record.Key, out var capture)
+                    ? EventCatalog.ReportingActivity(record, capture)
+                    : repeatReports.GetValueOrDefault(record.Key) > 0 && EventCatalog.IsQueuedWindowsReport(record)
+                        ? EventCatalog.ReportingActivity(record, null)
+                        : EventCatalog.Interpret(record);
                 if (repeatReports.TryGetValue(record.Key, out var earlier))
                     incident = incident with { IsRepeatedReport = true, EarlierReportCount = earlier };
                 return evidence.TryGetValue(record.Key, out var supporting)
@@ -41,6 +48,46 @@ public static partial class IncidentBuilder
             .OrderByDescending(incident => incident.Timestamp)
             .ThenBy(incident => incident.Key, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static Dictionary<string, EventRecord?> JoinGraphicsCaptures(EventRecord[] source,
+        Dictionary<string, int> repeatReports, Dictionary<string, List<EventRecord>> evidence, HashSet<string> attached)
+    {
+        var originals = source.Select(record => (Record: record, File: GraphicsReportEvidence.ReadKernelCaptureName(record)))
+            .Where(item => item.File is not null).ToLookup(item => item.File!, item => item.Record, StringComparer.OrdinalIgnoreCase);
+        var activity = new Dictionary<string, EventRecord?>(StringComparer.Ordinal);
+        var historicalEvidence = new Dictionary<string, EventRecord>(StringComparer.Ordinal);
+        foreach (var report in source.Where(record => EventCatalog.IsApplicationReport(record) && EventCatalog.IsGraphicsWindowsReport(record)))
+        {
+            var hint = report.GraphicsEvidence?.CaptureHint ?? GraphicsReportEvidence.ReadCaptureHint(report, TimeZoneInfo.Local);
+            EventRecord? original = null;
+            if (hint is { } minute && GraphicsReportEvidence.ReadAttachmentName(report) is { } file)
+            {
+                var matches = originals[file].Where(record => record.Timestamp >= minute &&
+                    record.Timestamp < minute.AddMinutes(1) && record.Timestamp <= report.Timestamp).Take(2).ToArray();
+                if (matches is [var match])
+                    original = match;
+            }
+
+            var captured = original?.Timestamp ?? hint;
+            if (repeatReports.GetValueOrDefault(report.Key) > 0 ||
+                (captured is { } time && report.Timestamp - time >= TimeSpan.FromMinutes(3)))
+            {
+                activity.Add(report.Key, original);
+                if (original is not null && (!historicalEvidence.TryGetValue(original.Key, out var saved) ||
+                    (saved.GraphicsEvidence?.Dump is null && report.GraphicsEvidence?.Dump is not null)))
+                    historicalEvidence[original.Key] = report;
+            }
+            else if (original is not null)
+                AddEvidence(original, report, evidence, attached);
+        }
+
+        foreach (var (key, report) in historicalEvidence)
+        {
+            if (!evidence.ContainsKey(key))
+                evidence[key] = [report];
+        }
+        return activity;
     }
 
     private static Dictionary<string, int> JoinProblemReports(EventRecord[] source, ILookup<Guid, EventRecord> primaryReports,

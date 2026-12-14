@@ -13,6 +13,7 @@ internal sealed record WindowsLogQuery(string Channel, params WindowsLogQuery.Pr
     [
         new("Application", new("Application Error", 1000), new("Application Hang", 1002),
             new("Windows Error Reporting", 1001), new(".NET Runtime", 1026), new("MsiInstaller", 1033, 11707, 11708)),
+        new(GraphicsReportEvidence.KernelReportChannel, new Provider(GraphicsReportEvidence.KernelReportProvider, 1002)),
         new("System", new("Microsoft-Windows-Kernel-General", 12),
             new("Microsoft-Windows-Kernel-Power", 41, 42, 107, 506, 507),
             new("Microsoft-Windows-Power-Troubleshooter", 1), new("User32", 1074),

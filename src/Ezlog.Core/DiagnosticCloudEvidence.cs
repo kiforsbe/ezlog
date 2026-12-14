@@ -204,6 +204,11 @@ public sealed partial class DiagnosticCloudEvidence
                 Fact("reportCreated", wer.Created.UtcDateTime);
                 Fact("reportHasDumpReference", wer.HasDumpAttachment);
             }
+            if (reportType == "AppTermFailureEvent")
+            {
+                Fact("affectedApp", aliases.Get("app", interpretation?.EntityName));
+                Fact("savedReportAccess", record.WerReportAccessDenied ? "Access denied" : null);
+            }
             if (reportType == "WindowsServicingFailureInfo")
             {
                 if (Read("P2") is { } details && LeadingHResult().Match(details) is { Success: true } match)
@@ -242,6 +247,12 @@ public sealed partial class DiagnosticCloudEvidence
             Fact("appVersion", VersionNumber(Read("AppVersion")));
             Fact("moduleVersion", VersionNumber(Read("ModuleVersion")));
             Fact("faultingModule", aliases.Get("module", Read("ModuleName")));
+            Fact("processHost", ProcessHost.DisplayName(Read("AppName")));
+            if (record.HostedWorkload is { } workload)
+            {
+                Fact("workloadType", workload.Kind);
+                Fact("hostedWorkload", aliases.Get("workload", workload.Name));
+            }
         }
         else if (EventCatalog.ReadRuntimeFailure(record) is { } runtime)
         {

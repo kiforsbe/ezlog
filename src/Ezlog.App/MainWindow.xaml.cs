@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
         new(Categories.Power, "Power"),
         new(Categories.Updates, "Updates"),
         new(Categories.Display, "Display"),
+        new(Categories.WindowsReporting, "Windows reporting"),
         new(Categories.Memory, "Memory"),
         new(Categories.Printing, "Printing"),
         new(Categories.Protection, "Protection"),

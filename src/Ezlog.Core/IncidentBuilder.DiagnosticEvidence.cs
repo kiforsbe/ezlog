@@ -29,8 +29,13 @@ public static partial class IncidentBuilder
             var updated = existing.Concat(attached).ToArray();
             if (updated.SequenceEqual(item.Records))
                 return item;
+            if (item.Category == Categories.WindowsReporting)
+                return item with { Records = updated };
             var described = EventCatalog.WithEvidence(EventCatalog.Interpret(updated[0]), updated);
-            return item with { Records = updated, Description = described.Description };
+            return item.Category == described.Category && item.Kind == described.Kind
+                ? item with { Records = updated, Description = described.Description, Title = described.Title,
+                    EntityKey = described.EntityKey, EntityName = described.EntityName }
+                : item with { Records = updated, Description = described.Description };
         }).ToArray();
 
         return (targets, targets.Concat(rebuilt.Where(item => !item.Records.Any(record => claimed.Contains(record.Key))))
@@ -48,6 +53,8 @@ public static partial class IncidentBuilder
         {
             GraphicsEvidence = graphics,
             WerEvidence = collected.WerEvidence ?? original.WerEvidence,
+            HostedWorkload = collected.HostedWorkload ?? original.HostedWorkload,
+            UpdateDetails = collected.UpdateDetails ?? original.UpdateDetails,
             ServicingEvidence = collected.ServicingEvidence ?? original.ServicingEvidence
         };
     }

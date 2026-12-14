@@ -1,8 +1,17 @@
 # Changelog
 
-All notable changes to ezlog are documented here. The current project version is **0.1.1**. Record future changes under **Unreleased**.
+All notable changes to ezlog are documented here. The current project version is **0.1.2**. Record future changes under **Unreleased**.
 
 ## [Unreleased]
+
+## [0.1.2] — 2026-12-14
+
+### Improved
+
+- Show Windows Update names, automatically look up descriptions for the exact update revision, and link to Microsoft.
+- Identify apps in termination reports when matching Windows evidence names them, and explain when a protected report requires administrator access.
+- Put saved diagnostic report processing in an optional Windows reporting topic, hidden by default. Link to the original graphics capture when available and keep reprocessing out of Display counts.
+- Identify scripts, DLLs, COM applications and other hosted workloads in crash and hang headlines when matching process evidence is available.
 
 ## [0.1.1] — 2026-12-12
 

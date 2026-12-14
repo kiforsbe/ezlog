@@ -15,11 +15,16 @@ public sealed record EventRecord(
     public GraphicsReportEvidence? GraphicsEvidence { get; init; }
     public ServicingEvidence? ServicingEvidence { get; init; }
     public WerReportEvidence? WerEvidence { get; init; }
+    public bool WerReportAccessDenied { get; init; }
+    public WindowsUpdateDetails? UpdateDetails { get; init; }
+    public HostedWorkload? HostedWorkload { get; init; }
     public string? InstalledPackageDisplayName { get; init; }
 
     public string Key => FormattableString.Invariant(
         $"{Channel.ToUpperInvariant()}|{Generation}|{RecordId}|{Timestamp.UtcTicks}");
 }
+
+public sealed record WindowsUpdateDetails(string? Description, Uri? SupportUrl);
 
 public sealed record Incident(
     string Key,
@@ -34,6 +39,7 @@ public sealed record Incident(
 {
     public bool IsRepeatedReport { get; init; }
     public int EarlierReportCount { get; init; }
+    public string? OriginalGraphicsCaptureKey { get; init; }
 }
 
 public readonly record struct DateRange(DateTimeOffset Start, DateTimeOffset End)
@@ -54,6 +60,7 @@ public static class Categories
     public const string Power = "Power";
     public const string Updates = "Updates";
     public const string Display = "Display";
+    public const string WindowsReporting = "Windows reporting";
     public const string Memory = "Memory";
     public const string Printing = "Printing";
     public const string Protection = "Protection";

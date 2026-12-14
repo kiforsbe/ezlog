@@ -9,7 +9,8 @@ public static partial class IncidentStatistics
     {
         var candidatesByKind = all.Where(item => IsNearbyCandidate(item) && !IncidentAnalysis.IsDelayedGraphicsReport(item))
             .GroupBy(item => item.Kind).ToArray();
-        var targets = selected.Where(item => !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
+        var targets = selected.Where(item => item.Category != Categories.WindowsReporting &&
+            !IncidentAnalysis.IsDelayedGraphicsReport(item)).ToArray();
         if (targets.Length == 0 || candidatesByKind.Length == 0)
             return [];
 

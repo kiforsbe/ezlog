@@ -22,7 +22,12 @@ public static class WindowsDiagnosticInspection
         budget.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            await Task.Run(() => InspectDeployments(selected, inspections, budget.Token), budget.Token).ConfigureAwait(false);
+            var updates = await Task.Run(() =>
+            {
+                InspectDeployments(selected, inspections, budget.Token);
+                return WindowsUpdateHistory.Enrich(selected.SelectMany(incident => incident.Records), budget.Token);
+            }, budget.Token).ConfigureAwait(false);
+            records.AddRange(updates);
 
             var read = new WindowsEventSource();
             var radius = TimeSpan.FromMinutes(5);
@@ -91,6 +96,12 @@ public static class WindowsDiagnosticInspection
             inspections.Add(new("Windows diagnostic artifacts",
                 $"Matched {reports.Length:N0} selected event records to accessible Windows error-report metadata or servicing log excerpts.",
                 Sample(reports, 24).ToArray()));
+        var protectedReports = artifacts.Where(record => record.WerReportAccessDenied)
+            .DistinctBy(record => record.Key).ToArray();
+        if (protectedReports.Length > 0)
+            inspections.Add(new("Protected Windows error report",
+                "The event log had no app name and Windows denied access to the saved report. An administrator can retry the exact report lookup.",
+                Sample(protectedReports, 24).ToArray()));
 
         return new(records.Concat(inspections.Where(item => item.Title == "App package deployment history")
             .SelectMany(item => item.Records)).DistinctBy(record => record.Key).ToArray(), inspections);

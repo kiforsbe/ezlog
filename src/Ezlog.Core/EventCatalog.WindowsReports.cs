@@ -5,6 +5,35 @@ namespace Ezlog.Core;
 
 internal static partial class EventCatalog
 {
+    internal const string SavedDiagnosticReport = "Saved diagnostic report processed";
+
+    internal static bool IsGraphicsWindowsReport(EventRecord record) =>
+        Equal(Field(record, "EventName") ?? "", "LiveKernelEvent") &&
+        HexCode(Field(record, "P1")) is "0x117" or "0x141" or "0x142" or "0x193" or "0x1A8" or "0x1B8";
+
+    internal static bool IsQueuedWindowsReport(EventRecord record) =>
+        Field(record, "StorePath")?.Contains(@"\WER\ReportQueue\", StringComparison.OrdinalIgnoreCase) == true;
+
+    internal static Incident ReportingActivity(EventRecord record, EventRecord? original)
+    {
+        var graphics = IsGraphicsWindowsReport(record);
+        var capture = graphics ? original?.Timestamp ?? record.GraphicsEvidence?.CaptureHint ??
+            GraphicsReportEvidence.ReadCaptureHint(record, TimeZoneInfo.Local) : null;
+        var subject = graphics ? "graphics" : "diagnostic";
+        var summary = IsQueuedWindowsReport(record)
+            ? $"Windows processed a saved {subject} report in its queue for sending diagnostics to Microsoft."
+            : $"Windows wrote another log entry for a saved {subject} report.";
+        if (capture is { } time)
+            summary += $" The graphics diagnostic was captured {(original is null ? "around " : "")}{time.LocalDateTime:g}.";
+        var reportedProblem = graphics ? null : WindowsReport(record);
+        return Make(record, Categories.WindowsReporting, SavedDiagnosticReport, "Windows processed a saved diagnostic report",
+            Describe(summary, ("Upload status", "This Windows record does not confirm an upload to Microsoft."),
+                ("Graphics diagnostic code", graphics ? HexCode(Field(record, "P1")) : null),
+                ("Original report", reportedProblem?.Title),
+                ("Original graphics record", original is null ? null : "Matched the same diagnostic file in the Windows kernel log.")),
+            "wer:graphics-reporting", "Windows Error Reporting") with { OriginalGraphicsCaptureKey = original?.Key };
+    }
+
     internal static string? ReportApplicationKind(string? type) => type?.ToUpperInvariant() switch
     {
         "APPCRASH" or "BEX" or "BEX64" or "CLR20R3" or "MOAPPCRASH" => "App crash",
@@ -25,10 +54,7 @@ internal static partial class EventCatalog
             "STOREAGENTINSTALLFAILURE1" => StoreReport(record, first, second),
             "WINDOWSSERVICINGFAILUREINFO" => ServicingReport(record, second),
             "RADAR_PRE_LEAK_64" or "RADAR_PRE_LEAK_32" => MemoryReport(record, first, second),
-            "APPTERMFAILUREEVENT" => Make(record, Categories.Apps, "Application report",
-                storedApp is null ? "App termination failure report" : $"Windows reported a failure ending {storedApp}",
-                "Windows logged a failure related to ending an app.",
-                Identity("wer:apptermfailureevent", storedApp) ?? "wer:apptermfailureevent", storedApp ?? "App termination failure"),
+            "APPTERMFAILUREEVENT" => AppTerminationReport(record, storedApp),
             "CRASHPAD_LOG" => AppDiagnosticReport(record, first, second, Field(record, "P3"), fourth),
             _ => Make(record, Categories.Apps, "Application report",
                 $"Windows Error Reporting · {DisplayLabel(type) ?? "event 1001"}",
@@ -38,11 +64,25 @@ internal static partial class EventCatalog
         return record.WerEvidence is { } metadata
             ? incident with
             {
-                Description = Describe(incident.Description, ("Application from matching Windows report", storedApp),
+                Description = Describe(incident.Description,
+                    ("Application from matching Windows report", Equal(type ?? "", "AppTermFailureEvent") ? null : storedApp),
                     ("Report created", metadata.Created.LocalDateTime.ToString("g")),
                     ("Stored report attachment", metadata.HasDumpAttachment ? "Lists a diagnostic dump" : null))
             }
             : incident;
+    }
+
+    private static Incident AppTerminationReport(EventRecord record, string? storedApp)
+    {
+        var app = DisplayLabel(FileName(Field(record, "AppPath", "AppName"))) ?? storedApp;
+        var help = record.WerReportAccessDenied && app is null
+            ? "Windows denied access to the saved report. Reopen ezlog as administrator to retry this check. The report may still have no app name."
+            : null;
+        return Make(record, Categories.Apps, "Application report",
+            app is null ? "Windows could not end an unidentified app" : $"Windows could not end {app}",
+            Describe(app is null ? "The event log did not identify the app." : $"Windows reported a problem trying to end {app}.",
+                ("Affected app", app), ("Saved report access", help)),
+            Identity("wer:apptermfailureevent", app) ?? "wer:apptermfailureevent", app);
     }
 
     private static Incident LiveKernelReport(EventRecord record, string? value)
@@ -64,16 +104,6 @@ internal static partial class EventCatalog
                 "The core of Windows captured diagnostic data while it was running.")
         };
         var capture = record.GraphicsEvidence?.CaptureHint;
-        var delayed = capture is { } time && record.Timestamp - time >= TimeSpan.FromMinutes(3);
-        if (delayed)
-            title = kind switch
-            {
-                "Graphics engine timeout" => "Earlier graphics engine timeout reported",
-                "Graphics driver timeout" => "Earlier graphics driver timeout reported",
-                "App graphics access blocked" => "Earlier app graphics block reported",
-                "Black screen diagnostic" => "Earlier black screen diagnostic reported",
-                _ => "Earlier graphics diagnostic reported"
-            };
         return Make(record, category, kind, code is null ? title : $"{title} ({code})",
             Describe(explanation, ("Diagnostic code", code), ("Approximate capture time", capture?.LocalDateTime.ToString("g")),
                 ("Image named in local dump analysis", record.GraphicsEvidence?.Dump?.Image),
@@ -87,18 +117,20 @@ internal static partial class EventCatalog
         var first = Field(record, "P1");
         var hasPackage = type.StartsWith("MoApp", StringComparison.OrdinalIgnoreCase);
         var name = DisplayLabel(hasPackage ? first?.Split('_', 2)[0] : FileName(first));
+        var host = ProcessHost.DisplayName(name);
         var hang = appKind == "App hang";
         var title = hang ? "App hang report" : name is null ? "App crash report" : "Crash report";
         var plainAppCrash = Equal(type, "APPCRASH");
-        return Make(record, Categories.Apps, "Application report", name is null ? title : $"{title} for {name}",
+        return Make(record, Categories.Apps, "Application report", name is null ? title : $"{title} for {host ?? name}",
             Describe(hang
                     ? "The report describes an app that stopped responding."
                     : "The report describes an app that closed unexpectedly.",
                 ("Report type", type),
+                ("Host executable", host is null ? null : name),
                 ("App version", plainAppCrash ? Field(record, "P2") : null),
                 ("Faulting module", plainAppCrash ? DisplayLabel(FileName(Field(record, "P4"))) : null),
                 ("Exception code", plainAppCrash ? HexCode(Field(record, "P7")) : null)),
-            Identity(hasPackage ? "wer-package" : "wer-app", name), name);
+            Identity(hasPackage ? "wer-package" : "wer-app", name), host ?? name);
     }
 
     private static Incident StoreReport(EventRecord record, string? operation, string? value)
@@ -167,7 +199,7 @@ internal static partial class EventCatalog
             : null;
     }
 
-    private static string? DisplayLabel(string? value)
+    private static string? DisplayLabel(string? value, int limit = 200)
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
@@ -177,7 +209,7 @@ internal static partial class EventCatalog
         {
             line = line.Trim();
             if (line.Length > 0)
-                return line.Length <= 200 ? line : $"{line[..197]}…";
+                return line.Length <= limit ? line : $"{line[..(limit - 3)]}…";
         }
         return null;
     }

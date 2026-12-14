@@ -21,6 +21,7 @@ public sealed partial class MainWindow
         new(Categories.Storage, "Storage activity"),
         new(Categories.Power, "Power and restarts"),
         new(Categories.Display, "Display"),
+        new(Categories.WindowsReporting, "Windows reporting"),
         new(Categories.Memory, "Memory"),
         new(Categories.Printing, "Printing"),
         new(Categories.Protection, "Protection"),
@@ -267,8 +268,13 @@ public sealed partial class MainWindow
             OpenTimeline(new DrillFilter(title, row.Category, row.Key.EntityKey,
                 Kind: row.Kind, UnknownEntity: row.Key.UnknownEntity));
 
-        AddDiagnosticActions(target, selected, snapshot, findings, range, result, timeline);
-        AddAutomaticDiagnosis(target, selected, snapshot, findings, range);
+        if (row.Category == Categories.WindowsReporting)
+            target.Children.Add(timeline);
+        else
+        {
+            AddDiagnosticActions(target, selected, snapshot, findings, range, result, timeline);
+            AddAutomaticDiagnosis(target, selected, snapshot, findings, range);
+        }
         AddEventGroups(target, result);
         if (result.Buckets.Count > 0)
         {

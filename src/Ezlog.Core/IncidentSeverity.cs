@@ -24,7 +24,7 @@ public static class IncidentSeverityClassifier
         "Possible memory leak" or "Graphics driver recovery" or "Graphics engine timeout" or "Graphics driver timeout" or
         "App graphics access blocked" or "Crash dump unavailable" or "Wi-Fi connection failed" or
         EventCatalog.DnsLookupTimeout or EventCatalog.DhcpAddressUnavailable => IncidentSeverity.Warning,
-        "Graphics diagnostic" or "Kernel diagnostic" => IncidentSeverity.Information,
+        "Graphics diagnostic" or "Kernel diagnostic" or EventCatalog.SavedDiagnosticReport => IncidentSeverity.Information,
         _ when incident.Category == Categories.Markers => IncidentSeverity.Routine,
         _ when incident.Records.FirstOrDefault()?.Fields.TryGetValue("WindowsLevel", out var level) == true => level switch
         {
